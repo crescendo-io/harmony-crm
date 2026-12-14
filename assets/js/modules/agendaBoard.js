@@ -679,6 +679,14 @@ export default function agendaBoard(board) {
             }
 
             periodTasks = Array.isArray(data.tasks) ? data.tasks : [];
+            if (data.data_scope_locked && mineOnlyCheckbox instanceof HTMLInputElement) {
+                mineOnlyCheckbox.checked = false;
+                mineOnlyCheckbox.disabled = true;
+                const mineWrap = mineOnlyCheckbox.closest('label');
+                if (mineWrap instanceof HTMLElement) {
+                    mineWrap.hidden = true;
+                }
+            }
             if (Array.isArray(data.assignable_users)) {
                 assignableUsers = data.assignable_users;
                 syncUserFilterOptions();

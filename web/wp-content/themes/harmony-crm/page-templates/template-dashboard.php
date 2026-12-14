@@ -5,10 +5,7 @@
 
 declare(strict_types=1);
 
-if (!is_user_logged_in()) {
-    wp_safe_redirect(harmony_crm_get_login_page_url());
-    exit;
-}
+harmony_crm_require_view('dashboard');
 
 get_header('crm');
 ?>

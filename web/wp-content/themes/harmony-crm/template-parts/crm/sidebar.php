@@ -15,7 +15,7 @@ $display_name = $user->display_name ?: $user->user_login;
         <nav class="crm-sidebar__nav">
             <p class="crm-sidebar__section"><?php esc_html_e('Travail', 'default'); ?></p>
             <ul class="crm-sidebar__menu">
-                <?php foreach (harmony_crm_get_app_nav_items() as $item) : ?>
+                <?php foreach (harmony_crm_get_app_nav_items_for_current_user() as $item) : ?>
                     <?php
                     $is_active = harmony_crm_is_app_nav_active($item['slug']);
                     $item_class = $is_active ? ' crm-sidebar__link--active' : '';
@@ -36,6 +36,23 @@ $display_name = $user->display_name ?: $user->user_login;
             </ul>
         </nav>
     </div>
+
+    <?php if (harmony_crm_current_user_can_manage_access()) : ?>
+        <nav class="crm-sidebar__admin" aria-label="<?php esc_attr_e('Administration', 'default'); ?>">
+            <ul class="crm-sidebar__menu">
+                <li>
+                    <a
+                        class="crm-sidebar__link<?php echo harmony_crm_is_access_page_active() ? ' crm-sidebar__link--active' : ''; ?>"
+                        href="<?php echo esc_url(harmony_crm_get_access_page_url()); ?>"
+                        <?php echo harmony_crm_is_access_page_active() ? 'aria-current="page"' : ''; ?>
+                    >
+                        <?php get_template_part('template-parts/crm/icon', null, ['icon' => 'access']); ?>
+                        <span><?php esc_html_e('Droits et accès', 'default'); ?></span>
+                    </a>
+                </li>
+            </ul>
+        </nav>
+    <?php endif; ?>
 
     <div class="crm-sidebar__user">
         <div class="crm-sidebar__avatar" aria-hidden="true"><?php echo esc_html(harmony_crm_get_user_initials($user)); ?></div>

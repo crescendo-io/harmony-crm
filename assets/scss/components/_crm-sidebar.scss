@@ -127,6 +127,12 @@ body.crm-app-page {
     flex-shrink: 0;
 }
 
+.crm-sidebar__admin {
+    margin-top: auto;
+    padding-top: 0.8rem;
+    border-top: 1px solid rgba(0, 0, 0, 0.06);
+}
+
 .crm-sidebar__user {
     display: flex;
     align-items: center;

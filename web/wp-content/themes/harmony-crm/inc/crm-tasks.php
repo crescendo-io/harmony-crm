@@ -117,7 +117,7 @@ function harmony_crm_tasks_list_append_contact_tasks(
             : $task;
 
         $assignee_id = (int) ($formatted['assignee_id'] ?? 0);
-        if ($mine_only && $user_id > 0 && $assignee_id !== $user_id) {
+        if (!harmony_crm_task_visible_for_scope($assignee_id, $mine_only, $user_id)) {
             continue;
         }
 
@@ -246,14 +246,14 @@ function harmony_crm_tasks_list_sort(array &$items): void
 
 function harmony_crm_ajax_get_tasks_list(): void
 {
-    harmony_crm_assert_pipeline_ajax_request();
+    harmony_crm_assert_pipeline_ajax_request('tasks');
 
     $mine_only = isset($_POST['mine_only']) && (string) wp_unslash((string) $_POST['mine_only']) === '1';
 
-    wp_send_json_success([
+    wp_send_json_success(array_merge([
         'tasks'            => harmony_crm_collect_tasks_list($mine_only),
         'assignable_users' => harmony_crm_get_assignable_users(),
-    ]);
+    ], harmony_crm_get_data_scope_payload_for_client()));
 }
 
 /**
@@ -272,7 +272,7 @@ function harmony_crm_collect_task_picker_contacts(): array
             }
 
             $id = (string) ($contact['id'] ?? '');
-            if ($id === '') {
+            if ($id === '' || !harmony_crm_contact_visible_for_data_scope($id)) {
                 continue;
             }
 
@@ -295,7 +295,11 @@ function harmony_crm_collect_task_picker_contacts(): array
 
         foreach ($post_ids as $post_id) {
             $post_id = (int) $post_id;
-            if ($post_id <= 0 || !current_user_can('edit_post', $post_id)) {
+            if (
+                $post_id <= 0
+                || !current_user_can('edit_post', $post_id)
+                || !harmony_crm_contact_visible_for_data_scope((string) $post_id)
+            ) {
                 continue;
             }
 
@@ -359,7 +363,7 @@ function harmony_crm_search_task_picker_contacts(string $query, int $limit = 15)
 
 function harmony_crm_ajax_search_task_picker_contacts(): void
 {
-    harmony_crm_assert_pipeline_ajax_request();
+    harmony_crm_assert_pipeline_ajax_request('tasks');
 
     $query = isset($_POST['q']) ? (string) wp_unslash((string) $_POST['q']) : '';
     $limit = isset($_POST['limit']) ? (int) wp_unslash((string) $_POST['limit']) : 15;
@@ -763,7 +767,7 @@ function harmony_crm_delete_contact_task(string $contact_id_raw, string $task_id
 
 function harmony_crm_ajax_delete_contact_task(): void
 {
-    harmony_crm_assert_pipeline_ajax_request();
+    harmony_crm_assert_pipeline_ajax_request('tasks');
 
     $contact_id = isset($_POST['contact_id']) ? sanitize_text_field(wp_unslash((string) $_POST['contact_id'])) : '';
     $task_id = isset($_POST['task_id']) ? sanitize_text_field(wp_unslash((string) $_POST['task_id'])) : '';
@@ -777,7 +781,7 @@ function harmony_crm_ajax_delete_contact_task(): void
 
 function harmony_crm_ajax_save_contact_task(): void
 {
-    harmony_crm_assert_pipeline_ajax_request();
+    harmony_crm_assert_pipeline_ajax_request('tasks');
 
     $contact_id = isset($_POST['contact_id']) ? sanitize_text_field(wp_unslash((string) $_POST['contact_id'])) : '';
     $task_id = isset($_POST['task_id']) ? sanitize_text_field(wp_unslash((string) $_POST['task_id'])) : '';
@@ -810,7 +814,7 @@ function harmony_crm_ajax_save_contact_task(): void
 
 function harmony_crm_ajax_create_contact_task(): void
 {
-    harmony_crm_assert_pipeline_ajax_request();
+    harmony_crm_assert_pipeline_ajax_request('tasks');
 
     $contact_id = isset($_POST['contact_id']) ? sanitize_text_field(wp_unslash((string) $_POST['contact_id'])) : '';
 
@@ -897,7 +901,7 @@ function harmony_crm_seed_tasks_assignee_ids(): array
         'fields'  => ['ID'],
     ]) as $user) {
         $user_id = (int) $user->ID;
-        if ($user_id > 0 && user_can($user_id, 'edit_posts')) {
+        if ($user_id > 0 && harmony_crm_user_can_be_task_assignee($user_id)) {
             $ids[] = $user_id;
         }
     }

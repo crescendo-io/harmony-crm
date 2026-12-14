@@ -1365,7 +1365,7 @@ function harmony_crm_get_contact_mail_exchanges(string $contact_email): array
 
 function harmony_crm_ajax_get_contact_mail_exchanges(): void
 {
-    harmony_crm_assert_pipeline_ajax_request();
+    harmony_crm_assert_pipeline_ajax_request('contacts');
 
     $contact_id = isset($_POST['contact_id']) ? sanitize_text_field(wp_unslash((string) $_POST['contact_id'])) : '';
     if ($contact_id === '' || harmony_crm_is_demo_contact_id($contact_id)) {

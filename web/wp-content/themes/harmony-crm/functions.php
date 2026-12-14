@@ -21,6 +21,8 @@ require_once (__DIR__ . '/inc/crm-organizations.php');
 require_once (__DIR__ . '/inc/crm-organization-sync.php');
 require_once (__DIR__ . '/inc/crm-agenda.php');
 require_once (__DIR__ . '/inc/crm-tasks.php');
+require_once (__DIR__ . '/inc/crm-access.php');
+require_once (__DIR__ . '/inc/crm-roles.php');
 
 require_once (__DIR__ . '/inc/vendors/vendor/autoload.php');
 

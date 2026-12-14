@@ -1529,6 +1529,14 @@ export default function tasksBoard(board) {
 
             allTasks = Array.isArray(data.tasks) ? data.tasks : [];
             assignableUsers = Array.isArray(data.assignable_users) ? data.assignable_users : [];
+            if (data.data_scope_locked && mineOnlyCheckbox instanceof HTMLInputElement) {
+                mineOnlyCheckbox.checked = false;
+                mineOnlyCheckbox.disabled = true;
+                const mineWrap = mineOnlyCheckbox.closest('label');
+                if (mineWrap instanceof HTMLElement) {
+                    mineWrap.hidden = true;
+                }
+            }
             syncUserFilterOptions();
             setStatus('');
             renderRows();

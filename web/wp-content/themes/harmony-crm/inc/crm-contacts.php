@@ -213,6 +213,10 @@ function harmony_crm_get_contacts_board_payload(): array
     if (!$lazy_sync) {
         foreach ($stages as $stage_slug => $_label) {
             foreach (harmony_crm_query_contacts_for_stage($stage_slug, 0, 5000) as $contact) {
+                $contact_id = (string) ($contact['id'] ?? '');
+                if ($contact_id !== '' && !harmony_crm_contact_visible_for_data_scope($contact_id)) {
+                    continue;
+                }
                 $payload['contacts'][] = harmony_crm_format_contact_for_board($contact);
             }
         }
@@ -255,11 +259,11 @@ function harmony_crm_make_unique_stage_slug(string $label, array $existing_stage
     return $slug;
 }
 
-function harmony_crm_assert_pipeline_ajax_request(): void
+function harmony_crm_assert_pipeline_ajax_request(string $view_module = 'contacts'): void
 {
     check_ajax_referer('harmony_crm_contacts', 'nonce');
 
-    if (!is_user_logged_in() || !current_user_can('edit_posts')) {
+    if (!is_user_logged_in() || !harmony_crm_current_user_can_view($view_module)) {
         wp_send_json_error(['message' => __('Non autorisé.', 'default')], 403);
     }
 }
@@ -408,6 +412,10 @@ function harmony_crm_get_stage_contact_counts(): array
 
     if (harmony_crm_board_uses_demo_contacts()) {
         foreach (harmony_crm_get_demo_contacts() as $contact) {
+            $contact_id = (string) ($contact['id'] ?? '');
+            if ($contact_id === '' || !harmony_crm_contact_visible_for_data_scope($contact_id)) {
+                continue;
+            }
             $stage = (string) ($contact['stage'] ?? harmony_crm_get_first_pipeline_stage_slug());
             if (!isset($counts[$stage])) {
                 $stage = harmony_crm_get_first_pipeline_stage_slug();
@@ -431,7 +439,11 @@ function harmony_crm_get_stage_contact_counts(): array
     ]);
 
     foreach ($post_ids as $post_id) {
-        $stage = (string) get_post_meta((int) $post_id, '_harmony_stage', true);
+        $post_id = (int) $post_id;
+        if (!harmony_crm_contact_visible_for_data_scope((string) $post_id)) {
+            continue;
+        }
+        $stage = (string) get_post_meta($post_id, '_harmony_stage', true);
         if (!isset($counts[$stage])) {
             $stage = harmony_crm_get_first_pipeline_stage_slug();
         }
@@ -457,15 +469,50 @@ function harmony_crm_query_contacts_for_stage(string $stage, int $offset = 0, in
     $offset = max(0, $offset);
     $limit = max(1, min(80, $limit));
 
+    $scope_filtered = harmony_crm_get_current_user_data_scope() !== 'all';
+
     if (harmony_crm_board_uses_demo_contacts()) {
         $filtered = [];
         foreach (harmony_crm_get_demo_contacts() as $contact) {
-            if (($contact['stage'] ?? '') === $stage) {
-                $filtered[] = $contact;
+            if (($contact['stage'] ?? '') !== $stage) {
+                continue;
             }
+            $contact_id = (string) ($contact['id'] ?? '');
+            if ($scope_filtered && ($contact_id === '' || !harmony_crm_contact_visible_for_data_scope($contact_id))) {
+                continue;
+            }
+            $filtered[] = $contact;
         }
 
         return array_slice($filtered, $offset, $limit);
+    }
+
+    if ($scope_filtered) {
+        $posts = get_posts([
+            'post_type'              => HARMONY_CRM_CONTACT_POST_TYPE,
+            'post_status'            => 'publish',
+            'posts_per_page'         => -1,
+            'orderby'                => 'modified',
+            'order'                  => 'DESC',
+            'meta_query'             => [
+                [
+                    'key'   => '_harmony_stage',
+                    'value' => $stage,
+                ],
+            ],
+            'update_post_meta_cache' => true,
+            'update_post_term_cache' => false,
+        ]);
+
+        $scoped = [];
+        foreach ($posts as $post) {
+            if (!harmony_crm_contact_visible_for_data_scope((string) $post->ID)) {
+                continue;
+            }
+            $scoped[] = harmony_crm_map_post_to_contact($post, $stage);
+        }
+
+        return array_slice($scoped, $offset, $limit);
     }
 
     $posts = get_posts([
@@ -630,13 +677,19 @@ function harmony_crm_get_assignable_users(): array
         'fields'  => ['ID', 'display_name'],
     ]);
 
+    $scope_ids = harmony_crm_get_data_scope_user_ids();
+
     foreach ($wp_users as $user) {
-        if (!user_can((int) $user->ID, 'edit_posts')) {
+        $uid = (int) $user->ID;
+        if (!harmony_crm_user_can_be_task_assignee($uid)) {
+            continue;
+        }
+        if ($scope_ids !== null && !in_array($uid, $scope_ids, true)) {
             continue;
         }
 
         $users[] = [
-            'id'   => (string) $user->ID,
+            'id'   => (string) $uid,
             'name' => (string) $user->display_name,
         ];
     }
@@ -726,7 +779,7 @@ function harmony_crm_normalize_contact_task(array $task): array
     $assignee_id = isset($task['assignee_id']) ? (int) $task['assignee_id'] : 0;
     if ($assignee_id > 0) {
         $assignee = get_userdata($assignee_id);
-        if (!$assignee instanceof WP_User || !user_can($assignee, 'edit_posts')) {
+        if (!$assignee instanceof WP_User || !harmony_crm_user_can_be_task_assignee($assignee)) {
             $assignee_id = 0;
         }
     }
@@ -823,6 +876,63 @@ function harmony_crm_get_contact_tasks_for_post(int $post_id): array
     }
 
     return $tasks;
+}
+
+/**
+ * Tâches brutes d’un contact (démo ou publication).
+ *
+ * @return array<int, array<string, mixed>>
+ */
+function harmony_crm_get_contact_tasks_raw_for_scope_check(string $contact_id): array
+{
+    $contact_id = trim($contact_id);
+    if ($contact_id === '') {
+        return [];
+    }
+
+    if (harmony_crm_is_demo_contact_id($contact_id)) {
+        return harmony_crm_get_demo_contact_tasks_raw($contact_id);
+    }
+
+    $post_id = (int) $contact_id;
+    if ($post_id <= 0) {
+        return [];
+    }
+
+    return harmony_crm_get_contact_tasks_for_post($post_id);
+}
+
+function harmony_crm_contact_has_task_assigned_to_users(string $contact_id, array $user_ids): bool
+{
+    if ($user_ids === []) {
+        return false;
+    }
+
+    foreach (harmony_crm_get_contact_tasks_raw_for_scope_check($contact_id) as $task) {
+        if (!is_array($task)) {
+            continue;
+        }
+        $assignee_id = (int) ($task['assignee_id'] ?? 0);
+        if ($assignee_id > 0 && in_array($assignee_id, $user_ids, true)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+function harmony_crm_contact_visible_for_data_scope(string $contact_id): bool
+{
+    if (harmony_crm_get_current_user_data_scope() === 'all') {
+        return true;
+    }
+
+    $allowed = harmony_crm_get_data_scope_user_ids();
+    if ($allowed === null) {
+        return true;
+    }
+
+    return harmony_crm_contact_has_task_assigned_to_users($contact_id, $allowed);
 }
 
 /**
@@ -1143,6 +1253,10 @@ function harmony_crm_get_contact_detail(string $contact_id): ?array
                 $formatted['is_demo'] = true;
                 $formatted['stages'] = harmony_crm_get_contact_pipeline_stages();
 
+                if (!harmony_crm_contact_visible_for_data_scope($contact_id)) {
+                    return null;
+                }
+
                 return $formatted;
             }
         }
@@ -1171,6 +1285,10 @@ function harmony_crm_get_contact_detail(string $contact_id): ?array
     );
     $formatted['is_demo'] = false;
     $formatted['stages'] = harmony_crm_get_contact_pipeline_stages();
+
+    if (!harmony_crm_contact_visible_for_data_scope($contact_id)) {
+        return null;
+    }
 
     return $formatted;
 }
@@ -1400,6 +1518,10 @@ function harmony_crm_ajax_update_contact_stage(): void
         wp_send_json_error(['message' => __('Étape invalide.', 'default')], 400);
     }
 
+    if ($contact_id_raw === '' || !harmony_crm_contact_visible_for_data_scope($contact_id_raw)) {
+        wp_send_json_error(['message' => __('Contact introuvable.', 'default')], 404);
+    }
+
     if (harmony_crm_is_demo_contact_id($contact_id_raw)) {
         if (!harmony_crm_set_demo_contact_stage($contact_id_raw, $stage)) {
             wp_send_json_error(['message' => __('Contact introuvable.', 'default')], 404);
@@ -1480,6 +1602,10 @@ function harmony_crm_ajax_get_contacts_column_chunk(): void
     $rows = harmony_crm_query_contacts_for_stage($stage, $offset, $limit);
     $contacts = [];
     foreach ($rows as $row) {
+        $contact_id = (string) ($row['id'] ?? '');
+        if ($contact_id !== '' && !harmony_crm_contact_visible_for_data_scope($contact_id)) {
+            continue;
+        }
         $contacts[] = harmony_crm_format_contact_for_board($row);
     }
 
@@ -1503,11 +1629,7 @@ add_action('wp_ajax_harmony_get_contacts_column_chunk', 'harmony_crm_ajax_get_co
  */
 function harmony_crm_ajax_get_contact(): void
 {
-    check_ajax_referer('harmony_crm_contacts', 'nonce');
-
-    if (!is_user_logged_in() || !current_user_can('edit_posts')) {
-        wp_send_json_error(['message' => __('Non autorisé.', 'default')], 403);
-    }
+    harmony_crm_assert_pipeline_ajax_request('contacts');
 
     $contact_id = isset($_POST['contact_id']) ? sanitize_text_field(wp_unslash((string) $_POST['contact_id'])) : '';
     $contact = harmony_crm_get_contact_detail($contact_id);

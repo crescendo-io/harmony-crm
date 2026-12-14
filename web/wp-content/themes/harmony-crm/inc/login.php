@@ -8,6 +8,7 @@ const HARMONY_CRM_TEMPLATE_CONTACTS = 'page-templates/template-contacts.php';
 const HARMONY_CRM_TEMPLATE_ORGANIZATIONS = 'page-templates/template-organisations.php';
 const HARMONY_CRM_TEMPLATE_AGENDA = 'page-templates/template-agenda.php';
 const HARMONY_CRM_TEMPLATE_TASKS = 'page-templates/template-taches.php';
+const HARMONY_CRM_TEMPLATE_ACCESS = 'page-templates/template-droits-acces.php';
 
 /**
  * Page publiée qui utilise un template de page donné.
@@ -138,6 +139,34 @@ function harmony_crm_get_tasks_page_url(): string
 }
 
 /**
+ * URL de la page droits et accès (administrateurs).
+ */
+function harmony_crm_get_access_page_url(): string
+{
+    $url = harmony_crm_get_page_url_by_template(HARMONY_CRM_TEMPLATE_ACCESS);
+
+    if ($url !== '') {
+        return $url;
+    }
+
+    $page = get_page_by_path('droits-et-acces');
+    if ($page instanceof WP_Post && $page->post_status === 'publish') {
+        return (string) get_permalink($page);
+    }
+
+    return home_url('/droits-et-acces/');
+}
+
+/**
+ * Accès réservé aux administrateurs WordPress (manage_options).
+ */
+function harmony_crm_current_user_can_manage_access(): bool
+{
+    return is_user_logged_in()
+        && (current_user_can('manage_options') || current_user_can('harmony_crm_manage_access'));
+}
+
+/**
  * Contextes exclus du pare-feu front (admin, ajax, wp-login.php…).
  */
 function harmony_crm_bypass_access_gate(): bool
@@ -167,8 +196,17 @@ function harmony_crm_access_routing(): void
         exit;
     }
 
+    if (!harmony_crm_current_user_can_use_app()) {
+        if ($on_login) {
+            return;
+        }
+        wp_logout();
+        wp_safe_redirect(add_query_arg('login', 'no_access', $login_url));
+        exit;
+    }
+
     if ($on_login || is_front_page()) {
-        wp_safe_redirect($dashboard_url);
+        wp_safe_redirect(harmony_crm_get_first_accessible_nav_url());
         exit;
     }
 }
@@ -211,7 +249,7 @@ function harmony_crm_login_redirect(string $redirect_to, string $requested_redir
         return $requested_redirect_to;
     }
 
-    return harmony_crm_get_dashboard_page_url();
+    return harmony_crm_get_first_accessible_nav_url();
 }
 add_filter('login_redirect', 'harmony_crm_login_redirect', 10, 3);
 

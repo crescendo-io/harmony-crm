@@ -774,7 +774,7 @@ function harmony_crm_org_sync_progress_message(array $state): string
 
 function harmony_crm_ajax_sync_organizations_from_contacts(): void
 {
-    harmony_crm_assert_pipeline_ajax_request();
+    harmony_crm_assert_pipeline_ajax_request('organisations');
 
     if (!current_user_can('edit_posts')) {
         wp_send_json_error(['message' => __('Non autorisé.', 'default')], 403);

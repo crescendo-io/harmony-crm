@@ -621,7 +621,7 @@ add_action('init', 'harmony_crm_register_organization_post_type');
 
 function harmony_crm_ajax_list_organizations(): void
 {
-    harmony_crm_assert_pipeline_ajax_request();
+    harmony_crm_assert_pipeline_ajax_request('organisations');
 
     $search = isset($_POST['search']) ? sanitize_text_field(wp_unslash((string) $_POST['search'])) : '';
     $page = isset($_POST['page']) ? max(1, (int) $_POST['page']) : 1;
@@ -634,7 +634,7 @@ add_action('wp_ajax_harmony_list_organizations', 'harmony_crm_ajax_list_organiza
 
 function harmony_crm_ajax_get_organization(): void
 {
-    harmony_crm_assert_pipeline_ajax_request();
+    harmony_crm_assert_pipeline_ajax_request('organisations');
 
     $organization_id = isset($_POST['organization_id']) ? (int) $_POST['organization_id'] : 0;
     $detail = harmony_crm_get_organization_detail($organization_id);
@@ -648,7 +648,7 @@ add_action('wp_ajax_harmony_get_organization', 'harmony_crm_ajax_get_organizatio
 
 function harmony_crm_ajax_get_organization_contacts(): void
 {
-    harmony_crm_assert_pipeline_ajax_request();
+    harmony_crm_assert_pipeline_ajax_request('organisations');
 
     $organization_id = isset($_POST['organization_id']) ? (int) $_POST['organization_id'] : 0;
     if ($organization_id <= 0 || get_post_type($organization_id) !== HARMONY_CRM_ORGANIZATION_POST_TYPE) {
@@ -667,7 +667,7 @@ add_action('wp_ajax_harmony_get_organization_contacts', 'harmony_crm_ajax_get_or
 
 function harmony_crm_ajax_get_organization_mail_exchanges(): void
 {
-    harmony_crm_assert_pipeline_ajax_request();
+    harmony_crm_assert_pipeline_ajax_request('organisations');
 
     $organization_id = isset($_POST['organization_id']) ? (int) $_POST['organization_id'] : 0;
     if ($organization_id <= 0 || get_post_type($organization_id) !== HARMONY_CRM_ORGANIZATION_POST_TYPE) {
@@ -688,7 +688,7 @@ add_action('wp_ajax_harmony_get_organization_mail_exchanges', 'harmony_crm_ajax_
 
 function harmony_crm_ajax_save_organization(): void
 {
-    harmony_crm_assert_pipeline_ajax_request();
+    harmony_crm_assert_pipeline_ajax_request('organisations');
 
     $organization_id = isset($_POST['organization_id']) ? (int) $_POST['organization_id'] : 0;
     $name = isset($_POST['name']) ? sanitize_text_field(wp_unslash((string) $_POST['name'])) : '';
@@ -747,7 +747,7 @@ add_action('wp_ajax_harmony_save_organization', 'harmony_crm_ajax_save_organizat
 
 function harmony_crm_ajax_delete_organization(): void
 {
-    harmony_crm_assert_pipeline_ajax_request();
+    harmony_crm_assert_pipeline_ajax_request('organisations');
 
     $organization_id = isset($_POST['organization_id']) ? (int) $_POST['organization_id'] : 0;
     if ($organization_id <= 0 || get_post_type($organization_id) !== HARMONY_CRM_ORGANIZATION_POST_TYPE) {

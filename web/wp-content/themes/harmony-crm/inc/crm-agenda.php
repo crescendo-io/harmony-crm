@@ -94,7 +94,7 @@ function harmony_crm_collect_agenda_tasks(bool $mine_only = false, ?string $from
             }
 
             $assignee_id = (int) ($task['assignee_id'] ?? 0);
-            if ($mine_only && $user_id > 0 && $assignee_id !== $user_id) {
+            if (!harmony_crm_task_visible_for_scope($assignee_id, $mine_only, $user_id)) {
                 continue;
             }
 
@@ -146,7 +146,7 @@ function harmony_crm_collect_agenda_tasks(bool $mine_only = false, ?string $from
             }
 
             $assignee_id = (int) ($task['assignee_id'] ?? 0);
-            if ($mine_only && $user_id > 0 && $assignee_id !== $user_id) {
+            if (!harmony_crm_task_visible_for_scope($assignee_id, $mine_only, $user_id)) {
                 continue;
             }
 
@@ -182,7 +182,7 @@ function harmony_crm_collect_agenda_tasks(bool $mine_only = false, ?string $from
 
 function harmony_crm_ajax_get_agenda_tasks(): void
 {
-    harmony_crm_assert_pipeline_ajax_request();
+    harmony_crm_assert_pipeline_ajax_request('agenda');
 
     $from = isset($_POST['from']) ? sanitize_text_field(wp_unslash((string) $_POST['from'])) : '';
     $to = isset($_POST['to']) ? sanitize_text_field(wp_unslash((string) $_POST['to'])) : '';
@@ -197,14 +197,14 @@ function harmony_crm_ajax_get_agenda_tasks(): void
         wp_send_json_error(['message' => __('Période invalide.', 'default')], 400);
     }
 
-    wp_send_json_success([
+    wp_send_json_success(array_merge([
         'tasks'             => harmony_crm_collect_agenda_tasks($mine_only, $range['from'], $range['to']),
         'assignable_users'  => function_exists('harmony_crm_get_assignable_users')
             ? harmony_crm_get_assignable_users()
             : [],
         'from'              => $range['from'],
         'to'                => $range['to'],
-    ]);
+    ], harmony_crm_get_data_scope_payload_for_client()));
 }
 add_action('wp_ajax_harmony_get_agenda_tasks', 'harmony_crm_ajax_get_agenda_tasks');
 
