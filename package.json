@@ -1,0 +1,47 @@
+{
+    "name": "wordpress_starter_kit",
+    "version": "2.0.0",
+    "description": "",
+    "repository": {
+        "type": "git",
+        "url": "git+ssh://git@gitlab.com/lonsdale/Wordpress_Starter_Kit.git"
+    },
+    "keywords": [
+        "starter",
+        "kit"
+    ],
+    "author": "Lonsdale",
+    "license": "MIT",
+    "bugs": {
+        "url": "https://gitlab.com/lonsdale/Wordpress_Starter_Kit/issues"
+    },
+    "homepage": "https://gitlab.com/lonsdale/Wordpress_Starter_Kit#readme",
+    "engines": {
+        "node": ">=22.15.0"
+    },
+    "scripts": {
+        "prod": "NODE_ENV=production webpack --config webpack/webpack.prod.js",
+        "dev": "NODE_ENV=development webpack --watch --config webpack/webpack.dev.js"
+    },
+    "dependencies": {
+        "browser-sync": "^3.0.4",
+        "browser-sync-webpack-plugin": "^2.4.0",
+        "conditioner-core": "^2.3.3",
+        "copy-webpack-plugin": "^7.0.0",
+        "css-loader": "^5.0.1",
+        "css-minimizer-webpack-plugin": "^8.0.0",
+        "cssnano": "^7.1.5",
+        "file-loader": "^6.2.0",
+        "mini-css-extract-plugin": "^2.10.2",
+        "postcss": "^8.5.10",
+        "progress-bar-webpack-plugin": "^2.1.0",
+        "remove-files-webpack-plugin": "^1.5.0",
+        "sass": "^1.85.0",
+        "sass-loader": "^16.0.5",
+        "style-loader": "^4.0.0",
+        "terser-webpack-plugin": "^5.4.0",
+        "webpack": "^5.106.2",
+        "webpack-cli": "^7.0.2"
+    },
+    "devDependencies": {}
+}

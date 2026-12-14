@@ -1,0 +1,61 @@
+:root {
+    --font-fontName: 'font-filename', sans-serif;
+
+    //
+    // Container / Grid
+    --grid-offset: 15px;
+    
+    //
+    // Colors
+    --color-white: #fff;
+    --color-black: #111111;
+
+    // CRM / login
+    --color-surface: #ffffff;
+    --color-surface-muted: #f4f4f5;
+    --color-sidebar: #ececee;
+    --color-text-primary: #111111;
+    --color-text-secondary: #5f5f67;
+    --color-text-muted: #8b8b93;
+    --color-text-placeholder: #a1a1aa;
+    --color-border: #e4e4e7;
+    --color-border-strong: #d4d4d8;
+
+    --radius-sm: 10px;
+    --radius-md: 14px;
+    --radius-lg: 20px;
+
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);
+    --shadow-md: 0 16px 40px rgba(0, 0, 0, 0.06);
+}
+
+//
+// breakpoint mobile first
+$breakpoint-sm-up: "(min-width: 576px)";
+$breakpoint-md-up: "(min-width: 768px)";
+$breakpoint-lg-up: "(min-width: 992px)";
+$breakpoint-xl-up: "(min-width: 1200px)";
+$breakpoint-wd-up: "(min-width: 1400px)";
+$breakpoint-xwd-up: "(min-width: 1680px)";
+
+//
+// breakpoint desktop first
+$breakpoint-sm-down: "(max-width: 575px)";
+$breakpoint-md-down: "(max-width: 767px)";
+$breakpoint-lg-down: "(max-width: 991px)";
+$breakpoint-xl-down: "(max-width: 1199px)";
+$breakpoint-wd-down: "(max-width: 1399px)";
+
+// use @media #{$breakpoint-md-up} {
+
+@media #{$breakpoint-sm-up} {
+    :root {
+        --grid-offset: 15px;
+    }
+}
+
+@media #{$breakpoint-md-up} {
+    :root {
+        --grid-offset: 30px;
+    }
+}

@@ -1,0 +1,210 @@
+body.crm-app-page {
+    --crm-font: 'Inter', var(--font-fontName), system-ui, -apple-system, sans-serif;
+
+    font-family: var(--crm-font);
+    color: var(--color-text-primary);
+    background-color: var(--color-surface-muted) !important;
+}
+
+.crm-app {
+    display: grid;
+    min-height: 100vh;
+    grid-template-columns: 26rem 1fr;
+
+    @media #{$breakpoint-lg-down} {
+        grid-template-columns: 1fr;
+    }
+}
+
+.crm-app__main {
+    min-width: 0;
+    padding: 2.4rem var(--grid-offset) 4rem;
+    background: var(--color-surface-muted);
+}
+
+.crm-sidebar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 2.4rem;
+    align-self: start;
+    height: 100vh;
+    height: 100dvh;
+    padding: 2.4rem 1.6rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: var(--color-sidebar);
+    border-right: 1px solid var(--color-border);
+
+    @media #{$breakpoint-lg-down} {
+        height: auto;
+        max-height: none;
+        overflow-y: visible;
+        border-right: none;
+        border-bottom: 1px solid var(--color-border);
+    }
+}
+
+.crm-sidebar__top {
+    display: flex;
+    flex-direction: column;
+    gap: 2.8rem;
+}
+
+.crm-sidebar__brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 1rem;
+    padding: 0 0.8rem;
+    color: var(--color-text-primary);
+}
+
+.crm-sidebar__brand-mark {
+    width: 2.8rem;
+    height: 2.8rem;
+    border-radius: 0.8rem;
+    background:
+        linear-gradient(135deg, #111 0 48%, transparent 48% 100%),
+        linear-gradient(315deg, #111 0 48%, transparent 48% 100%),
+        #e8e8ec;
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06);
+}
+
+.crm-sidebar__brand-name {
+    font-size: 1.7rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+}
+
+.crm-sidebar__section {
+    margin: 0 0 0.8rem;
+    padding: 0 1.2rem;
+    font-size: 1.1rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--color-text-muted);
+}
+
+.crm-sidebar__menu {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.crm-sidebar__link {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    padding: 1rem 1.2rem;
+    border-radius: 1rem;
+    font-size: 1.4rem;
+    font-weight: 500;
+    line-height: 1.3;
+    color: var(--color-text-secondary);
+    transition: background-color 0.15s ease, color 0.15s ease;
+
+    &:hover,
+    &:focus-visible {
+        color: var(--color-text-primary);
+        background: rgba(255, 255, 255, 0.55);
+    }
+
+    &--active {
+        color: var(--color-text-primary);
+        background: var(--color-surface);
+        box-shadow: var(--shadow-sm);
+    }
+}
+
+.crm-sidebar__icon {
+    flex-shrink: 0;
+}
+
+.crm-sidebar__user {
+    display: flex;
+    align-items: center;
+    gap: 1.2rem;
+    padding: 1.2rem;
+    border-radius: var(--radius-md);
+    background: rgba(255, 255, 255, 0.45);
+}
+
+.crm-sidebar__avatar {
+    display: grid;
+    place-items: center;
+    width: 3.6rem;
+    height: 3.6rem;
+    border-radius: 50%;
+    font-size: 1.3rem;
+    font-weight: 600;
+    color: var(--color-text-primary);
+    background: var(--color-surface);
+    box-shadow: var(--shadow-sm);
+}
+
+.crm-sidebar__user-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    min-width: 0;
+}
+
+.crm-sidebar__user-name {
+    font-size: 1.4rem;
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--color-text-primary);
+}
+
+.crm-sidebar__logout {
+    font-size: 1.2rem;
+    font-weight: 500;
+    color: var(--color-text-muted);
+
+    &:hover,
+    &:focus-visible {
+        color: var(--color-text-primary);
+    }
+}
+
+.crm-page {
+    max-width: 140rem;
+    margin: 0 auto;
+}
+
+.crm-page__header {
+    margin-bottom: 2.4rem;
+}
+
+.crm-page__subtitle {
+    margin: 0.8rem 0 0;
+    font-size: 1.5rem;
+    line-height: 1.5;
+    color: var(--color-text-secondary);
+}
+
+.crm-page__title {
+    margin: 0;
+    font-size: 2.8rem;
+    font-weight: 700;
+    line-height: 1.2;
+    letter-spacing: -0.02em;
+    color: var(--color-text-primary);
+}
+
+.crm-page__content {
+    padding: 2.4rem;
+    border-radius: var(--radius-lg);
+    background: var(--color-surface);
+    box-shadow: var(--shadow-sm);
+    font-size: 1.5rem;
+    line-height: 1.6;
+    color: var(--color-text-secondary);
+}
