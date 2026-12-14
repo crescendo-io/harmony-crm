@@ -264,6 +264,17 @@ export default function contactsBoard(board) {
         );
     };
 
+    let boardRevision = Number.parseInt(board.dataset.boardRevision || '0', 10) || 0;
+    let syncInFlight = false;
+
+    const adoptRevision = (revision) => {
+        const next = Number(revision);
+        if (!Number.isNaN(next)) {
+            boardRevision = next;
+            board.dataset.boardRevision = String(next);
+        }
+    };
+
     const crmRequest = async (action, params = {}) => {
         const body = new URLSearchParams({
             action,
@@ -283,16 +294,21 @@ export default function contactsBoard(board) {
             throw new Error(payload.data?.message || 'request_failed');
         }
 
+        if (payload.data?.revision !== undefined) {
+            adoptRevision(payload.data.revision);
+        }
+
         return payload.data;
     };
 
     const persistStage = async (contactId, stage) => {
-        if (!/^\d+$/.test(String(contactId))) {
+        const id = String(contactId || '').trim();
+        if (id === '') {
             return;
         }
 
         await crmRequest('harmony_update_contact_stage', {
-            contact_id: String(contactId),
+            contact_id: id,
             stage,
         });
     };
@@ -351,11 +367,15 @@ export default function contactsBoard(board) {
             }
 
             const previousParent = sourceList;
-            const topsBefore = snapshotCardTops(list);
+            const topsTargetBefore = snapshotCardTops(list);
+            const topsSourceBefore = snapshotCardTops(sourceList);
 
             insertCardAtTop(list, draggedCard);
             draggedCard.dataset.stage = stage;
-            playReflowAnimation(list, topsBefore);
+            playReflowAnimation(list, topsTargetBefore);
+            if (sourceList !== list) {
+                playReflowAnimation(sourceList, topsSourceBefore);
+            }
             markCardLanded(draggedCard);
 
             updateColumnBadge(sourceList);
@@ -589,6 +609,344 @@ export default function contactsBoard(board) {
 
     const headTrack = board.querySelector('.contacts-board__track--headers');
     const bodyTrack = board.querySelector('.contacts-board__track--body');
+    const countEl = board.closest('.contacts-page')?.querySelector('.contacts-board__count');
+
+    const escapeHtml = (text) => {
+        const node = document.createElement('div');
+        node.textContent = text;
+        return node.innerHTML;
+    };
+
+    const formatContactCount = (total) => {
+        const safeTotal = Math.max(0, Number(total) || 0);
+        const template = safeTotal === 1
+            ? (board.dataset.countSingular || '%d contact')
+            : (board.dataset.countPlural || '%d contacts');
+
+        return template.replace('%d', String(safeTotal));
+    };
+
+    const updateTotalCount = (total) => {
+        if (countEl) {
+            countEl.textContent = formatContactCount(total);
+        }
+    };
+
+    const isRemoteSyncPaused = () => {
+        if (draggedCard || syncInFlight) {
+            return true;
+        }
+
+        const active = document.activeElement;
+        if (active instanceof HTMLInputElement && active.classList.contains('contacts-board__column-title-input')) {
+            return true;
+        }
+
+        const addBtn = board.closest('.contacts-page')?.querySelector('.contacts-board__add-column-toggle')
+            || document.querySelector('.contacts-board__add-column-toggle');
+        if (addBtn instanceof HTMLButtonElement && addBtn.disabled) {
+            return true;
+        }
+
+        if (deleteModal instanceof HTMLElement && !deleteModal.hidden) {
+            return true;
+        }
+
+        return false;
+    };
+
+    const reorderColumns = (stageSlugs) => {
+        stageSlugs.forEach((slug) => {
+            const header = board.querySelector(
+                `.contacts-board__column-header[data-stage="${CSS.escape(slug)}"]`,
+            );
+            const section = board.querySelector(
+                `.contacts-board__column[data-stage="${CSS.escape(slug)}"]`,
+            );
+            if (header && headTrack) {
+                headTrack.append(header);
+            }
+            if (section && bodyTrack) {
+                bodyTrack.append(section);
+            }
+        });
+    };
+
+    const formatContactDate = (contact) => {
+        const template = board.dataset.dateUpdatedLabel || 'Mis à jour le %s';
+        return template.replace('%s', contact.date_display || contact.updated_at || '');
+    };
+
+    const updateContactCardContent = (card, contact) => {
+        const nameEl = card.querySelector('.contact-card__name');
+        if (nameEl) {
+            nameEl.textContent = contact.name || '';
+        }
+
+        const avatarEl = card.querySelector('.contact-card__avatar');
+        if (avatarEl) {
+            avatarEl.textContent = contact.initials || '?';
+        }
+
+        let companyEl = card.querySelector('.contact-card__company');
+        if (contact.company) {
+            if (!companyEl) {
+                companyEl = document.createElement('p');
+                companyEl.className = 'contact-card__company';
+                card.querySelector('.contact-card__meta')?.append(companyEl);
+            }
+            companyEl.textContent = contact.company;
+        } else if (companyEl) {
+            companyEl.remove();
+        }
+
+        let emailEl = card.querySelector('.contact-card__email');
+        if (contact.email) {
+            if (!emailEl) {
+                emailEl = document.createElement('p');
+                emailEl.className = 'contact-card__email';
+                card.querySelector('article')?.append(emailEl);
+            }
+            emailEl.textContent = contact.email;
+        } else if (emailEl) {
+            emailEl.remove();
+        }
+
+        const dateEl = card.querySelector('.contact-card__date');
+        if (dateEl) {
+            dateEl.textContent = formatContactDate(contact);
+        }
+    };
+
+    const createContactCard = (contact) => {
+        const card = document.createElement('li');
+        card.className = 'contacts-board__card';
+        card.dataset.contactId = contact.id;
+        card.dataset.stage = contact.stage;
+
+        const companyBlock = contact.company
+            ? `<p class="contact-card__company">${escapeHtml(contact.company)}</p>`
+            : '';
+        const emailBlock = contact.email
+            ? `<p class="contact-card__email">${escapeHtml(contact.email)}</p>`
+            : '';
+
+        card.innerHTML = `
+            <article class="contact-card">
+                <div class="contact-card__top">
+                    <div class="contact-card__avatar" aria-hidden="true">${escapeHtml(contact.initials || '?')}</div>
+                    <div class="contact-card__meta">
+                        <h3 class="contact-card__name">${escapeHtml(contact.name || '')}</h3>
+                        ${companyBlock}
+                    </div>
+                </div>
+                ${emailBlock}
+                <p class="contact-card__date">${escapeHtml(formatContactDate(contact))}</p>
+            </article>
+        `;
+
+        bindCardDrag(card);
+        return card;
+    };
+
+    const findContactCard = (contactId) => board.querySelector(
+        `.contacts-board__card[data-contact-id="${CSS.escape(String(contactId))}"]`,
+    );
+
+    const applyRemoteBoardState = (state) => {
+        if (!state?.stages) {
+            return;
+        }
+
+        const stageEntries = Object.entries(state.stages);
+        const stageSlugs = stageEntries.map(([slug]) => slug);
+        const knownSlugs = new Set(stageSlugs);
+
+        stageEntries.forEach(([slug, label]) => {
+            let header = board.querySelector(
+                `.contacts-board__column-header[data-stage="${CSS.escape(slug)}"]`,
+            );
+            let column = board.querySelector(
+                `.contacts-board__column[data-stage="${CSS.escape(slug)}"]`,
+            );
+
+            if (!header || !column) {
+                const created = createColumnElements(slug, label);
+                if (!header) {
+                    headTrack?.append(created.header);
+                    header = created.header;
+                }
+                if (!column) {
+                    bodyTrack?.append(created.section);
+                    column = created.section;
+                }
+            }
+
+            const titleInput = header.querySelector('.contacts-board__column-title-input');
+            if (
+                titleInput instanceof HTMLInputElement
+                && document.activeElement !== titleInput
+            ) {
+                titleInput.value = label;
+                titleInput.dataset.initialLabel = label;
+            }
+        });
+
+        board.querySelectorAll('.contacts-board__column-header[data-stage], .contacts-board__column[data-stage]').forEach((el) => {
+            const slug = el.dataset.stage;
+            if (slug && !knownSlugs.has(slug)) {
+                removeColumnFromDom(slug);
+            }
+        });
+
+        reorderColumns(stageSlugs);
+
+        const contacts = Array.isArray(state.contacts) ? state.contacts : [];
+        const byStage = new Map();
+        contacts.forEach((contact) => {
+            if (!byStage.has(contact.stage)) {
+                byStage.set(contact.stage, []);
+            }
+            byStage.get(contact.stage).push(contact);
+        });
+
+        const remoteIds = new Set(contacts.map((contact) => String(contact.id)));
+
+        const topsBeforeByList = new Map();
+        board.querySelectorAll('.contacts-board__cards').forEach((list) => {
+            topsBeforeByList.set(list, snapshotCardTops(list));
+        });
+
+        const affectedLists = new Set();
+        const landedCards = [];
+
+        contacts.forEach((contact) => {
+            const targetList = board.querySelector(
+                `.contacts-board__cards[data-stage="${CSS.escape(contact.stage)}"]`,
+            );
+            if (!targetList) {
+                return;
+            }
+
+            let card = findContactCard(contact.id);
+            const fromList = card instanceof HTMLElement
+                ? card.closest('.contacts-board__cards')
+                : null;
+            const stageChanged = card instanceof HTMLElement && card.dataset.stage !== contact.stage;
+
+            if (!card) {
+                card = createContactCard(contact);
+                landedCards.push(card);
+                affectedLists.add(targetList);
+            } else {
+                updateContactCardContent(card, contact);
+                if (stageChanged) {
+                    landedCards.push(card);
+                }
+                card.dataset.stage = contact.stage;
+            }
+
+            if (fromList instanceof HTMLElement && fromList !== targetList) {
+                affectedLists.add(fromList);
+                affectedLists.add(targetList);
+            }
+
+            targetList.append(card);
+        });
+
+        stageSlugs.forEach((slug) => {
+            const list = board.querySelector(`.contacts-board__cards[data-stage="${CSS.escape(slug)}"]`);
+            if (!list) {
+                return;
+            }
+
+            const stageContacts = byStage.get(slug) || [];
+            stageContacts.forEach((contact) => {
+                const card = findContactCard(contact.id);
+                if (card) {
+                    list.append(card);
+                }
+            });
+            affectedLists.add(list);
+        });
+
+        affectedLists.forEach((list) => {
+            const topsBefore = topsBeforeByList.get(list);
+            if (topsBefore) {
+                playReflowAnimation(list, topsBefore);
+            }
+            updateColumnBadge(list);
+        });
+
+        landedCards.forEach((card) => markCardLanded(card));
+
+        board.querySelectorAll('.contacts-board__card').forEach((card) => {
+            if (!remoteIds.has(card.dataset.contactId || '')) {
+                const parent = card.closest('.contacts-board__cards');
+                card.remove();
+                if (parent instanceof HTMLElement) {
+                    updateColumnBadge(parent);
+                }
+            }
+        });
+
+        if (typeof state.total === 'number') {
+            updateTotalCount(state.total);
+        }
+    };
+
+    const pollBoardState = async () => {
+        if (isRemoteSyncPaused()) {
+            return;
+        }
+
+        syncInFlight = true;
+        try {
+            const data = await crmRequest('harmony_get_contacts_board', {
+                revision: String(boardRevision),
+            });
+
+            if (data.unchanged) {
+                return;
+            }
+
+            applyRemoteBoardState(data);
+            if (data.revision !== undefined) {
+                adoptRevision(data.revision);
+            }
+        } catch (error) {
+            // prochain cycle
+        } finally {
+            syncInFlight = false;
+        }
+    };
+
+    const SYNC_INTERVAL_MS = 2000;
+    let syncTimer = null;
+
+    const startBoardSync = () => {
+        if (syncTimer !== null) {
+            return;
+        }
+
+        const schedule = () => {
+            syncTimer = window.setTimeout(async () => {
+                syncTimer = null;
+                if (document.visibilityState === 'visible') {
+                    await pollBoardState();
+                }
+                schedule();
+            }, SYNC_INTERVAL_MS);
+        };
+
+        schedule();
+        pollBoardState();
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+                pollBoardState();
+            }
+        });
+    };
 
     board.querySelectorAll('.contacts-board__cards').forEach(bindCardsList);
     board.querySelectorAll('.contacts-board__column-title-input').forEach(bindRenameInput);
@@ -670,4 +1028,6 @@ export default function contactsBoard(board) {
             addColumnToggle.disabled = false;
         }
     });
+
+    startBoardSync();
 }

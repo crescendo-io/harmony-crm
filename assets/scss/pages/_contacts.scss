@@ -1,3 +1,80 @@
+$pipeline-column-tint-count: 6;
+// Pastels désaturés (style tags statut : fond doux + texte foncé)
+$pipeline-column-tints: (
+    (
+        bg: #edf7ef,
+        header: #e4f3e8,
+        border: #d4edda,
+        accent: #155724,
+        avatar-bg: #d4edda,
+        avatar-fg: #155724,
+    ),
+    (
+        bg: #ecf6f8,
+        header: #e3f2f6,
+        border: #d1ecf1,
+        accent: #0c5460,
+        avatar-bg: #d1ecf1,
+        avatar-fg: #0c5460,
+    ),
+    (
+        bg: #f0f1f2,
+        header: #ebecee,
+        border: #e2e3e5,
+        accent: #383d41,
+        avatar-bg: #e2e3e5,
+        avatar-fg: #383d41,
+    ),
+    (
+        bg: #fdf8e8,
+        header: #fcf4d9,
+        border: #fff3cd,
+        accent: #856404,
+        avatar-bg: #fff3cd,
+        avatar-fg: #856404,
+    ),
+    (
+        bg: #f3eff8,
+        header: #ebe5f4,
+        border: #e2d9f3,
+        accent: #4a3f5c,
+        avatar-bg: #e2d9f3,
+        avatar-fg: #4a3f5c,
+    ),
+    (
+        bg: #f9ecee,
+        header: #f5e2e5,
+        border: #f5c2c7,
+        accent: #6c3840,
+        avatar-bg: #f8d7da,
+        avatar-fg: #721c24,
+    ),
+);
+
+@mixin pipeline-column-header-tint($tint) {
+    --column-tint-header: #{map-get($tint, header)};
+    --column-tint-border: #{map-get($tint, border)};
+    --column-tint-avatar-bg: #{map-get($tint, avatar-bg)};
+    --column-tint-avatar-fg: #{map-get($tint, avatar-fg)};
+}
+
+@mixin pipeline-column-avatar-tint($tint) {
+    --column-tint-avatar-bg: #{map-get($tint, avatar-bg)};
+    --column-tint-avatar-fg: #{map-get($tint, avatar-fg)};
+}
+
+@for $i from 1 through $pipeline-column-tint-count {
+    $tint: nth($pipeline-column-tints, $i);
+
+    .contacts-board__track--headers > .contacts-board__column-header:nth-child(#{$pipeline-column-tint-count}n + #{$i}) {
+        @include pipeline-column-header-tint($tint);
+    }
+
+    .contacts-board__track--body > .contacts-board__column:nth-child(#{$pipeline-column-tint-count}n + #{$i}) {
+        @include pipeline-column-avatar-tint($tint);
+    }
+}
+
 .contacts-page {
     max-width: none;
 }
@@ -122,7 +199,7 @@
     min-width: 0;
     padding: 1.2rem;
     border-radius: var(--radius-md);
-    background: rgba(255, 255, 255, 0.5);
+    background: rgba(255, 255, 255, 0.55);
     border: 1px solid var(--color-border);
 }
 
@@ -132,14 +209,14 @@
     justify-content: space-between;
     gap: 0.8rem;
     padding: 1.2rem;
-    border: 1px solid var(--color-border);
+    border: 1px solid var(--column-tint-border, var(--color-border));
     border-radius: var(--radius-md);
-    background: rgba(255, 255, 255, 0.92);
+    background: var(--column-tint-header, rgba(255, 255, 255, 0.92));
     box-shadow: 0 0.1rem 0.4rem rgba(0, 0, 0, 0.04);
     backdrop-filter: blur(8px);
 
     @supports not (backdrop-filter: blur(8px)) {
-        background: rgba(255, 255, 255, 0.98);
+        background: var(--column-tint-header, rgba(255, 255, 255, 0.98));
     }
 }
 
@@ -187,13 +264,13 @@
     align-items: center;
     justify-content: center;
     min-width: 2.2rem;
-    height: 2.2rem;
-    padding: 0 0.6rem;
-    border-radius: 999px;
+    height: 2.4rem;
+    padding: 0 0.8rem;
+    border-radius: 0.6rem;
     font-size: 1.2rem;
-    font-weight: 600;
-    color: var(--color-text-secondary);
-    background: var(--color-surface);
+    font-weight: 500;
+    color: var(--column-tint-avatar-fg, var(--color-text-secondary));
+    background: var(--column-tint-avatar-bg, var(--color-surface));
 }
 
 .contacts-board__column-delete {
@@ -275,9 +352,10 @@
     text-align: center;
     color: var(--color-text-muted);
     background: rgba(255, 255, 255, 0.65);
+    border: 1px dashed var(--color-border);
 }
 
-.contact-card {
+.contacts-board__column .contact-card {
     padding: 1.2rem;
     border-radius: var(--radius-sm);
     background: var(--color-surface);
@@ -298,7 +376,7 @@
     margin-bottom: 0.8rem;
 }
 
-.contact-card__avatar {
+.contacts-board__column .contact-card__avatar {
     display: grid;
     flex-shrink: 0;
     place-items: center;
@@ -307,8 +385,8 @@
     border-radius: 50%;
     font-size: 1.2rem;
     font-weight: 600;
-    color: var(--color-text-primary);
-    background: var(--color-sidebar);
+    color: var(--column-tint-avatar-fg, var(--color-text-primary));
+    background: var(--column-tint-avatar-bg, var(--color-sidebar));
 }
 
 .contact-card__meta {
