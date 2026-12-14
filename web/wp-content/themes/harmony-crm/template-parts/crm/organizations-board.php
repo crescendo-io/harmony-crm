@@ -41,7 +41,7 @@ $contacts_url = harmony_crm_get_contacts_page_url();
                     class="crm-field__input organizations-board__search-input"
                     type="search"
                     name="q"
-                    placeholder="<?php esc_attr_e('Nom, secteur, ville…', 'default'); ?>"
+                    placeholder="<?php esc_attr_e('Nom, domaine, secteur, ville…', 'default'); ?>"
                     autocomplete="off"
                     data-organizations-search
                 >
@@ -61,8 +61,8 @@ $contacts_url = harmony_crm_get_contacts_page_url();
             <thead>
                 <tr>
                     <th scope="col"><?php esc_html_e('Organisation', 'default'); ?></th>
-                    <th scope="col"><?php esc_html_e('Secteur', 'default'); ?></th>
-                    <th scope="col"><?php esc_html_e('Ville', 'default'); ?></th>
+                    <th scope="col"><?php esc_html_e('Coordonnées', 'default'); ?></th>
+                    <th scope="col"><?php esc_html_e('Secteur & ville', 'default'); ?></th>
                     <th scope="col"><?php esc_html_e('Contacts', 'default'); ?></th>
                     <th scope="col"><?php esc_html_e('Mis à jour', 'default'); ?></th>
                 </tr>
@@ -77,36 +77,10 @@ $contacts_url = harmony_crm_get_contacts_page_url();
                 <?php else : ?>
                     <?php foreach ($organizations as $organization) : ?>
                         <?php
-                        if (!is_array($organization)) {
-                            continue;
+                        if (is_array($organization)) {
+                            harmony_crm_render_organization_table_row($organization);
                         }
-                        $org_id = (string) ($organization['id'] ?? '');
-                        $favicon_url = (string) ($organization['favicon_url'] ?? '');
                         ?>
-                        <tr data-organization-row data-organization-id="<?php echo esc_attr($org_id); ?>" tabindex="0">
-                            <td>
-                                <div class="organizations-board__org-cell">
-                                    <?php if ($favicon_url !== '') : ?>
-                                        <img
-                                            class="organizations-board__favicon"
-                                            src="<?php echo esc_url($favicon_url); ?>"
-                                            alt=""
-                                            width="36"
-                                            height="36"
-                                            loading="lazy"
-                                            decoding="async"
-                                        >
-                                    <?php else : ?>
-                                        <span class="organizations-board__avatar" aria-hidden="true"><?php echo esc_html((string) ($organization['initials'] ?? '')); ?></span>
-                                    <?php endif; ?>
-                                    <span class="organizations-board__org-name"><?php echo esc_html((string) ($organization['name'] ?? '')); ?></span>
-                                </div>
-                            </td>
-                            <td><?php echo esc_html((string) ($organization['sector'] ?? '')); ?></td>
-                            <td><?php echo esc_html((string) ($organization['city'] ?? '')); ?></td>
-                            <td><?php echo esc_html((string) ((int) ($organization['contacts_count'] ?? 0))); ?></td>
-                            <td><?php echo esc_html((string) ($organization['date_display'] ?? '')); ?></td>
-                        </tr>
                     <?php endforeach; ?>
                 <?php endif; ?>
             </tbody>
@@ -119,75 +93,164 @@ $contacts_url = harmony_crm_get_contacts_page_url();
     </div>
 </div>
 
-<div class="crm-modal crm-modal--contact crm-drawer" data-organization-detail-modal hidden>
+<div class="crm-modal crm-modal--contact crm-modal--organization crm-drawer" data-organization-detail-modal hidden>
     <div class="crm-modal__backdrop" data-organization-detail-close tabindex="-1" aria-hidden="true"></div>
-    <div
-        class="crm-modal__dialog organization-detail"
+    <aside
+        class="crm-drawer__panel"
         role="dialog"
         aria-modal="true"
         aria-labelledby="organization-detail-title"
     >
-        <header class="organization-detail__header">
-            <div class="organization-detail__hero">
-                <div class="organization-detail__hero-top">
-                    <span class="organization-detail__avatar" data-organization-hero-initials aria-hidden="true"></span>
-                    <div class="organization-detail__hero-text">
-                        <h2 class="organization-detail__name" id="organization-detail-title" data-organization-hero-name></h2>
-                        <p class="organization-detail__meta" data-organization-hero-meta hidden></p>
-                    </div>
+        <button type="button" class="crm-drawer__close" data-organization-detail-close aria-label="<?php esc_attr_e('Fermer', 'default'); ?>">
+            <span aria-hidden="true">&times;</span>
+        </button>
+
+        <header class="contact-hero contact-hero--organization">
+            <div class="contact-hero__main">
+                <div class="contact-hero__avatar" data-organization-hero-avatar aria-hidden="true"></div>
+                <div class="contact-hero__identity">
+                    <h2 class="contact-hero__name" id="organization-detail-title" data-organization-hero-name>
+                        <?php esc_html_e('Organisation', 'default'); ?>
+                    </h2>
+                    <p class="contact-hero__role" data-organization-hero-meta></p>
+                    <p class="contact-hero__updated" data-organization-hero-updated></p>
                 </div>
             </div>
-            <button type="button" class="crm-modal__close" data-organization-detail-close>
-                <span class="sr-only"><?php esc_html_e('Fermer', 'default'); ?></span>
-            </button>
+            <div class="contact-hero__actions">
+                <a class="contact-hero__action" data-organization-hero-email-link href="#" hidden>
+                    <?php esc_html_e('E-mail', 'default'); ?>
+                </a>
+                <a class="contact-hero__action" data-organization-hero-phone-link href="#" hidden>
+                    <?php esc_html_e('Appeler', 'default'); ?>
+                </a>
+                <a class="contact-hero__action" data-organization-hero-website-link href="#" target="_blank" rel="noopener noreferrer" hidden>
+                    <?php esc_html_e('Site web', 'default'); ?>
+                </a>
+            </div>
         </header>
 
         <p class="contact-detail-modal__feedback" data-organization-detail-feedback hidden role="alert"></p>
 
-        <form class="organization-detail__form" data-organization-detail-form novalidate>
+        <div class="contact-tabs" role="tablist" aria-label="<?php esc_attr_e('Sections fiche organisation', 'default'); ?>" data-organization-tabs>
+            <button type="button" class="contact-tabs__tab contact-tabs__tab--active" role="tab" aria-selected="true" data-organization-tab="overview" id="organization-tab-overview">
+                <?php esc_html_e('Synthèse', 'default'); ?>
+            </button>
+            <button type="button" class="contact-tabs__tab" role="tab" aria-selected="false" data-organization-tab="profile" id="organization-tab-profile">
+                <?php esc_html_e('Fiche', 'default'); ?>
+            </button>
+            <button type="button" class="contact-tabs__tab" role="tab" aria-selected="false" data-organization-tab="contacts" id="organization-tab-contacts" data-organization-tab-saved-only>
+                <?php esc_html_e('Contacts', 'default'); ?>
+            </button>
+            <button type="button" class="contact-tabs__tab" role="tab" aria-selected="false" data-organization-tab="exchanges" id="organization-tab-exchanges" data-organization-tab-saved-only>
+                <?php esc_html_e('Historique des échanges', 'default'); ?>
+            </button>
+        </div>
+
+        <form class="contact-detail-form organization-detail-form" data-organization-detail-form novalidate>
             <input type="hidden" name="organization_id" value="" data-organization-id-input>
-            <div class="organization-detail__fields">
-                <p class="crm-field crm-field--full">
-                    <label class="crm-field__label" for="organization-detail-name"><?php esc_html_e('Raison sociale', 'default'); ?></label>
-                    <input class="crm-field__input" type="text" id="organization-detail-name" name="name" required maxlength="160" data-organization-field>
-                </p>
-                <p class="crm-field">
-                    <label class="crm-field__label" for="organization-detail-sector"><?php esc_html_e('Secteur', 'default'); ?></label>
-                    <input class="crm-field__input" type="text" id="organization-detail-sector" name="sector" maxlength="120" data-organization-field>
-                </p>
-                <p class="crm-field">
-                    <label class="crm-field__label" for="organization-detail-city"><?php esc_html_e('Ville', 'default'); ?></label>
-                    <input class="crm-field__input" type="text" id="organization-detail-city" name="city" maxlength="120" data-organization-field>
-                </p>
-                <p class="crm-field">
-                    <label class="crm-field__label" for="organization-detail-email"><?php esc_html_e('E-mail', 'default'); ?></label>
-                    <input class="crm-field__input" type="email" id="organization-detail-email" name="email" maxlength="160" autocomplete="email" data-organization-field>
-                </p>
-                <p class="crm-field">
-                    <label class="crm-field__label" for="organization-detail-phone"><?php esc_html_e('Téléphone', 'default'); ?></label>
-                    <input class="crm-field__input" type="tel" id="organization-detail-phone" name="phone" maxlength="40" autocomplete="tel" data-organization-field>
-                </p>
-                <p class="crm-field crm-field--full">
-                    <label class="crm-field__label" for="organization-detail-website"><?php esc_html_e('Site web', 'default'); ?></label>
-                    <input class="crm-field__input" type="url" id="organization-detail-website" name="website" maxlength="200" placeholder="https://" data-organization-field>
-                </p>
-                <p class="crm-field crm-field--full">
-                    <label class="crm-field__label" for="organization-detail-notes"><?php esc_html_e('Notes', 'default'); ?></label>
-                    <textarea class="crm-field__input crm-field__textarea" id="organization-detail-notes" name="notes" rows="4" data-organization-field></textarea>
-                </p>
+
+            <div class="contact-drawer__body">
+                <section class="contact-tab-panel" role="tabpanel" aria-labelledby="organization-tab-overview" data-organization-tab-panel="overview">
+                    <div class="contact-overview">
+                        <div class="contact-overview__grid">
+                            <div class="contact-overview__card contact-overview__card--highlight">
+                                <h3 class="contact-overview__label"><?php esc_html_e('Contacts liés', 'default'); ?></h3>
+                                <p class="contact-overview__value contact-overview__value--lg" data-organization-overview-contacts>—</p>
+                            </div>
+                            <div class="contact-overview__card">
+                                <h3 class="contact-overview__label"><?php esc_html_e('Domaine e-mail', 'default'); ?></h3>
+                                <p class="contact-overview__value" data-organization-overview-domain>—</p>
+                            </div>
+                            <div class="contact-overview__card">
+                                <h3 class="contact-overview__label"><?php esc_html_e('Secteur', 'default'); ?></h3>
+                                <p class="contact-overview__value" data-organization-overview-sector>—</p>
+                            </div>
+                            <div class="contact-overview__card">
+                                <h3 class="contact-overview__label"><?php esc_html_e('Ville', 'default'); ?></h3>
+                                <p class="contact-overview__value" data-organization-overview-city>—</p>
+                            </div>
+                        </div>
+                        <div class="contact-overview__card">
+                            <h3 class="contact-overview__label"><?php esc_html_e('Notes (aperçu)', 'default'); ?></h3>
+                            <p class="contact-overview__notes" data-organization-overview-notes>—</p>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="contact-tab-panel" role="tabpanel" aria-labelledby="organization-tab-profile" data-organization-tab-panel="profile" hidden>
+                    <div class="contact-detail-form__grid organization-detail-form__grid">
+                        <p class="crm-field crm-field--full">
+                            <label class="crm-field__label" for="organization-detail-name"><?php esc_html_e('Raison sociale', 'default'); ?></label>
+                            <input class="crm-field__input" type="text" id="organization-detail-name" name="name" required maxlength="160" data-organization-field data-organization-live>
+                        </p>
+                        <p class="crm-field">
+                            <label class="crm-field__label" for="organization-detail-sector"><?php esc_html_e('Secteur', 'default'); ?></label>
+                            <input class="crm-field__input" type="text" id="organization-detail-sector" name="sector" maxlength="120" data-organization-field data-organization-live>
+                        </p>
+                        <p class="crm-field">
+                            <label class="crm-field__label" for="organization-detail-city"><?php esc_html_e('Ville', 'default'); ?></label>
+                            <input class="crm-field__input" type="text" id="organization-detail-city" name="city" maxlength="120" data-organization-field data-organization-live>
+                        </p>
+                        <p class="crm-field">
+                            <label class="crm-field__label" for="organization-detail-email"><?php esc_html_e('E-mail', 'default'); ?></label>
+                            <input class="crm-field__input" type="email" id="organization-detail-email" name="email" maxlength="160" autocomplete="email" data-organization-field data-organization-live>
+                        </p>
+                        <p class="crm-field">
+                            <label class="crm-field__label" for="organization-detail-phone"><?php esc_html_e('Téléphone', 'default'); ?></label>
+                            <input class="crm-field__input" type="tel" id="organization-detail-phone" name="phone" maxlength="40" autocomplete="tel" data-organization-field data-organization-live>
+                        </p>
+                        <p class="crm-field crm-field--full">
+                            <label class="crm-field__label" for="organization-detail-website"><?php esc_html_e('Site web', 'default'); ?></label>
+                            <input class="crm-field__input" type="url" id="organization-detail-website" name="website" maxlength="200" placeholder="https://" data-organization-field data-organization-live>
+                        </p>
+                        <p class="crm-field crm-field--full">
+                            <label class="crm-field__label" for="organization-detail-notes"><?php esc_html_e('Notes', 'default'); ?></label>
+                            <textarea class="crm-field__input crm-field__textarea" id="organization-detail-notes" name="notes" rows="8" data-organization-field data-organization-live></textarea>
+                        </p>
+                    </div>
+                </section>
+
+                <section class="contact-tab-panel" role="tabpanel" aria-labelledby="organization-tab-contacts" data-organization-tab-panel="contacts" hidden>
+                    <div class="organization-contacts" data-organization-contacts>
+                        <p class="organization-contacts__intro">
+                            <?php esc_html_e('Contacts rattachés par lien organisation, entreprise ou domaine d’e-mail professionnel.', 'default'); ?>
+                        </p>
+                        <p class="organization-contacts__status" data-organization-contacts-status hidden></p>
+                        <p class="organization-contacts__empty" data-organization-contacts-empty hidden>
+                            <?php esc_html_e('Aucun contact lié à cette organisation pour le moment.', 'default'); ?>
+                        </p>
+                        <ul class="organization-contacts__list" data-organization-contacts-list></ul>
+                    </div>
+                </section>
+
+                <section class="contact-tab-panel" role="tabpanel" aria-labelledby="organization-tab-exchanges" data-organization-tab-panel="exchanges" hidden>
+                    <div class="contact-mail-exchanges" data-organization-mail-exchanges>
+                        <p class="contact-mail-exchanges__intro">
+                            <?php esc_html_e('Échanges e-mail agrégés pour tous les contacts de l’organisation (fils bilatéraux issus de l’import .mbox), avec un extrait du texte de chaque message. Réimportez l’archive si seules les dates s’affichent.', 'default'); ?>
+                        </p>
+                        <p class="contact-mail-exchanges__status" data-organization-mail-exchanges-status hidden></p>
+                        <p class="contact-mail-exchanges__empty" data-organization-mail-exchanges-empty hidden>
+                            <?php esc_html_e('Aucun échange bilatéral trouvé pour cette organisation.', 'default'); ?>
+                        </p>
+                        <div class="contact-mail-exchanges__list" data-organization-mail-exchanges-list></div>
+                    </div>
+                </section>
             </div>
-            <div class="crm-modal__actions organization-detail__actions">
-                <button type="button" class="crm-modal__btn crm-modal__btn--ghost crm-modal__btn--danger" data-organization-delete hidden>
-                    <?php esc_html_e('Supprimer', 'default'); ?>
-                </button>
-                <span class="crm-modal__actions-spacer" aria-hidden="true"></span>
-                <button type="button" class="crm-modal__btn crm-modal__btn--ghost" data-organization-detail-close>
-                    <?php esc_html_e('Annuler', 'default'); ?>
-                </button>
-                <button type="submit" class="crm-modal__btn crm-modal__btn--primary" data-organization-save>
-                    <?php esc_html_e('Enregistrer', 'default'); ?>
-                </button>
-            </div>
+
+            <footer class="contact-drawer__footer">
+                <div class="crm-modal__actions contact-detail-form__actions">
+                    <button type="button" class="crm-modal__btn crm-modal__btn--ghost crm-modal__btn--danger" data-organization-delete hidden>
+                        <?php esc_html_e('Supprimer', 'default'); ?>
+                    </button>
+                    <span class="crm-modal__actions-spacer" aria-hidden="true"></span>
+                    <button type="button" class="crm-modal__btn crm-modal__btn--ghost" data-organization-detail-close>
+                        <?php esc_html_e('Fermer', 'default'); ?>
+                    </button>
+                    <button type="submit" class="crm-modal__btn crm-modal__btn--primary" data-organization-save>
+                        <?php esc_html_e('Enregistrer', 'default'); ?>
+                    </button>
+                </div>
+            </footer>
         </form>
-    </div>
+    </aside>
 </div>

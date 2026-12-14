@@ -12,6 +12,7 @@ export default function organizationsBoard(board) {
     const syncBtn = board.querySelector('[data-organizations-sync]');
     const syncFeedback = board.querySelector('[data-organizations-sync-feedback]');
     const showAllCheckbox = board.querySelector('[data-organizations-show-all]');
+    const contactsUrl = (board.dataset.contactsUrl || '').replace(/\/$/, '');
 
     const detailModal = document.querySelector('[data-organization-detail-modal]');
     const detailForm = detailModal?.querySelector('[data-organization-detail-form]');
@@ -20,8 +21,26 @@ export default function organizationsBoard(board) {
     const deleteBtn = detailModal?.querySelector('[data-organization-delete]');
     const saveBtn = detailModal?.querySelector('[data-organization-save]');
     const heroName = detailModal?.querySelector('[data-organization-hero-name]');
-    const heroInitials = detailModal?.querySelector('[data-organization-hero-initials]');
+    const heroAvatar = detailModal?.querySelector('[data-organization-hero-avatar]');
     const heroMeta = detailModal?.querySelector('[data-organization-hero-meta]');
+    const heroUpdated = detailModal?.querySelector('[data-organization-hero-updated]');
+    const heroEmailLink = detailModal?.querySelector('[data-organization-hero-email-link]');
+    const heroPhoneLink = detailModal?.querySelector('[data-organization-hero-phone-link]');
+    const heroWebsiteLink = detailModal?.querySelector('[data-organization-hero-website-link]');
+
+    const overviewContacts = detailModal?.querySelector('[data-organization-overview-contacts]');
+    const overviewDomain = detailModal?.querySelector('[data-organization-overview-domain]');
+    const overviewSector = detailModal?.querySelector('[data-organization-overview-sector]');
+    const overviewCity = detailModal?.querySelector('[data-organization-overview-city]');
+    const overviewNotes = detailModal?.querySelector('[data-organization-overview-notes]');
+
+    const contactsList = detailModal?.querySelector('[data-organization-contacts-list]');
+    const contactsEmpty = detailModal?.querySelector('[data-organization-contacts-empty]');
+    const contactsStatus = detailModal?.querySelector('[data-organization-contacts-status]');
+
+    const mailExchangesList = detailModal?.querySelector('[data-organization-mail-exchanges-list]');
+    const mailExchangesEmpty = detailModal?.querySelector('[data-organization-mail-exchanges-empty]');
+    const mailExchangesStatus = detailModal?.querySelector('[data-organization-mail-exchanges-status]');
 
     const fieldNames = ['name', 'sector', 'city', 'email', 'phone', 'website', 'notes'];
     const emptyFilteredLabel = board.dataset.emptyLabel || 'Aucune organisation avec échange bilatéral trouvée.';
@@ -35,6 +54,13 @@ export default function organizationsBoard(board) {
     let totalItems = parseInt(countEl?.textContent?.match(/\d+/)?.[0] || '0', 10);
     let totalPages = 1;
     let listLoading = false;
+    let currentOrganization = null;
+    let contactsLoadedForId = '';
+    let contactsLoadToken = 0;
+    let mailExchangesLoadedForId = '';
+    let mailExchangesLoadToken = 0;
+    let activeTab = 'overview';
+
     const showAllOrganizations = () => showAllCheckbox instanceof HTMLInputElement && showAllCheckbox.checked;
     const activeEmptyLabel = () => (showAllOrganizations() ? emptyAllLabel : emptyFilteredLabel);
 
@@ -151,20 +177,94 @@ export default function organizationsBoard(board) {
         return `<span class="organizations-board__avatar" aria-hidden="true">${escapeHtml(org.initials ?? '')}</span>`;
     };
 
+    const websiteLabel = (org) => {
+        const label = typeof org.website_label === 'string' ? org.website_label.trim() : '';
+        if (label !== '') {
+            return label;
+        }
+        const website = typeof org.website === 'string' ? org.website.trim() : '';
+        if (website === '') {
+            return '';
+        }
+        try {
+            return new URL(website).host || website;
+        } catch {
+            return website;
+        }
+    };
+
+    const renderContactLines = (org) => {
+        const email = typeof org.email === 'string' ? org.email.trim() : '';
+        const phone = typeof org.phone === 'string' ? org.phone.trim() : '';
+        const website = typeof org.website === 'string' ? org.website.trim() : '';
+        const webLabel = websiteLabel(org);
+        const items = [];
+
+        if (email !== '') {
+            items.push(`<li><a class="organizations-board__meta-link" href="mailto:${escapeHtml(email)}" data-organization-row-link>${escapeHtml(email)}</a></li>`);
+        }
+        if (phone !== '') {
+            const tel = phone.replace(/\s+/g, '');
+            items.push(`<li><a class="organizations-board__meta-link" href="tel:${escapeHtml(tel)}" data-organization-row-link>${escapeHtml(phone)}</a></li>`);
+        }
+        if (website !== '' && webLabel !== '') {
+            items.push(`<li><a class="organizations-board__meta-link" href="${escapeHtml(website)}" target="_blank" rel="noopener noreferrer" data-organization-row-link>${escapeHtml(webLabel)}</a></li>`);
+        }
+        if (items.length === 0) {
+            return '<ul class="organizations-board__meta-list"><li><span class="organizations-board__meta-muted">—</span></li></ul>';
+        }
+
+        return `<ul class="organizations-board__meta-list">${items.join('')}</ul>`;
+    };
+
+    const renderLocationCell = (org) => {
+        const sector = typeof org.sector === 'string' ? org.sector.trim() : '';
+        const city = typeof org.city === 'string' ? org.city.trim() : '';
+        if (sector === '' && city === '') {
+            return '<span class="organizations-board__meta-muted">—</span>';
+        }
+        const lines = [];
+        if (sector !== '') {
+            lines.push(`<span class="organizations-board__location-line">${escapeHtml(sector)}</span>`);
+        }
+        if (city !== '') {
+            lines.push(`<span class="organizations-board__location-line organizations-board__location-line--city">${escapeHtml(city)}</span>`);
+        }
+        return lines.join('');
+    };
+
     const renderRow = (org) => {
         const id = String(org.id ?? '');
+        const domain = typeof org.domain === 'string' ? org.domain.trim() : '';
+        const notesPreview = typeof org.notes_preview === 'string' ? org.notes_preview.trim() : '';
+        const hasExchange = Boolean(org.has_exchange);
+        const exchangeBadge = hasExchange
+            ? `<span class="organizations-board__badge organizations-board__badge--exchange">Échanges</span>`
+            : '';
+
         return `
             <tr data-organization-row data-organization-id="${escapeHtml(id)}" tabindex="0">
-                <td>
+                <td class="organizations-board__cell organizations-board__cell--org">
                     <div class="organizations-board__org-cell">
                         ${orgAvatarMarkup(org)}
-                        <span class="organizations-board__org-name">${escapeHtml(org.name ?? '')}</span>
+                        <div class="organizations-board__org-body">
+                            <span class="organizations-board__org-name">${escapeHtml(org.name ?? '')}</span>
+                            ${domain !== '' ? `<span class="organizations-board__org-domain">${escapeHtml(domain)}</span>` : ''}
+                            ${notesPreview !== '' ? `<span class="organizations-board__org-notes">${escapeHtml(notesPreview)}</span>` : ''}
+                        </div>
                     </div>
                 </td>
-                <td>${escapeHtml(org.sector ?? '')}</td>
-                <td>${escapeHtml(org.city ?? '')}</td>
-                <td>${escapeHtml(String(org.contacts_count ?? 0))}</td>
-                <td>${escapeHtml(org.date_display ?? '')}</td>
+                <td class="organizations-board__cell organizations-board__cell--contact">
+                    ${renderContactLines(org)}
+                </td>
+                <td class="organizations-board__cell organizations-board__cell--location">
+                    ${renderLocationCell(org)}
+                </td>
+                <td class="organizations-board__cell organizations-board__cell--stats">
+                    <span class="organizations-board__contacts-count">${escapeHtml(String(org.contacts_count ?? 0))}</span>
+                    ${exchangeBadge}
+                </td>
+                <td class="organizations-board__cell organizations-board__cell--date">${escapeHtml(org.date_display ?? '')}</td>
             </tr>
         `;
     };
@@ -173,6 +273,11 @@ export default function organizationsBoard(board) {
         if (!(row instanceof HTMLTableRowElement)) {
             return;
         }
+        row.querySelectorAll('[data-organization-row-link]').forEach((link) => {
+            link.addEventListener('click', (event) => {
+                event.stopPropagation();
+            });
+        });
         row.addEventListener('click', () => {
             const id = row.dataset.organizationId;
             if (id) {
@@ -287,30 +392,370 @@ export default function organizationsBoard(board) {
         return initials || '?';
     };
 
+    const truncateNotesPreview = (notes) => {
+        const text = String(notes || '').trim();
+        if (text === '') {
+            return '—';
+        }
+        return text.length > 280 ? `${text.slice(0, 277)}…` : text;
+    };
+
+    const setLinkVisible = (link, href, visible) => {
+        if (!(link instanceof HTMLAnchorElement)) {
+            return;
+        }
+        if (!visible) {
+            link.hidden = true;
+            link.removeAttribute('href');
+            return;
+        }
+        link.hidden = false;
+        link.href = href;
+    };
+
+    const readFormOrganization = () => {
+        if (!(detailForm instanceof HTMLFormElement)) {
+            return currentOrganization ?? {};
+        }
+        const data = { ...(currentOrganization ?? {}) };
+        fieldNames.forEach((name) => {
+            const input = detailForm.elements.namedItem(name);
+            if (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) {
+                data[name] = input.value;
+            }
+        });
+        if (idInput instanceof HTMLInputElement && idInput.value) {
+            data.id = idInput.value;
+        }
+        return data;
+    };
+
+    const syncOverview = (org) => {
+        const snapshot = org ?? readFormOrganization();
+        const contactsCount = snapshot.contacts_count ?? 0;
+        if (overviewContacts instanceof HTMLElement) {
+            overviewContacts.textContent = String(contactsCount);
+        }
+        const domain = typeof snapshot.domain === 'string' ? snapshot.domain.trim() : '';
+        if (overviewDomain instanceof HTMLElement) {
+            overviewDomain.textContent = domain !== '' ? domain : '—';
+        }
+        const sector = String(snapshot.sector ?? '').trim();
+        if (overviewSector instanceof HTMLElement) {
+            overviewSector.textContent = sector !== '' ? sector : '—';
+        }
+        const city = String(snapshot.city ?? '').trim();
+        if (overviewCity instanceof HTMLElement) {
+            overviewCity.textContent = city !== '' ? city : '—';
+        }
+        if (overviewNotes instanceof HTMLElement) {
+            overviewNotes.textContent = truncateNotesPreview(snapshot.notes);
+        }
+    };
+
     const syncHero = (org) => {
-        const name = org?.name ?? '';
+        const snapshot = org ?? readFormOrganization();
+        const name = snapshot?.name ?? '';
         if (heroName instanceof HTMLElement) {
             heroName.textContent = name || 'Nouvelle organisation';
         }
-        if (heroInitials instanceof HTMLElement) {
-            const favicon = typeof org?.favicon_url === 'string' ? org.favicon_url.trim() : '';
+        if (heroAvatar instanceof HTMLElement) {
+            const favicon = typeof snapshot?.favicon_url === 'string' ? snapshot.favicon_url.trim() : '';
             if (favicon !== '') {
-                heroInitials.innerHTML = `<img src="${escapeHtml(favicon)}" alt="" width="48" height="48" loading="lazy" decoding="async">`;
-                heroInitials.classList.add('organization-detail__avatar--favicon');
+                heroAvatar.innerHTML = `<img src="${escapeHtml(favicon)}" alt="" width="48" height="48" loading="lazy" decoding="async">`;
+                heroAvatar.classList.add('contact-hero__avatar--favicon');
             } else {
-                heroInitials.textContent = org?.initials ?? getInitials(name);
-                heroInitials.classList.remove('organization-detail__avatar--favicon');
+                heroAvatar.textContent = snapshot?.initials ?? getInitials(name);
+                heroAvatar.classList.remove('contact-hero__avatar--favicon');
             }
         }
         if (heroMeta instanceof HTMLElement) {
-            const parts = [org?.sector, org?.city].filter((v) => typeof v === 'string' && v.trim() !== '');
-            if (parts.length) {
-                heroMeta.textContent = parts.join(' · ');
-                heroMeta.hidden = false;
-            } else {
-                heroMeta.hidden = true;
-                heroMeta.textContent = '';
+            const parts = [snapshot?.sector, snapshot?.city].filter((v) => typeof v === 'string' && v.trim() !== '');
+            heroMeta.textContent = parts.length ? parts.join(' · ') : '';
+            heroMeta.hidden = parts.length === 0;
+        }
+        if (heroUpdated instanceof HTMLElement) {
+            const updated = snapshot?.date_display ?? snapshot?.updated_at ?? '';
+            heroUpdated.textContent = updated ? `Mis à jour le ${updated}` : '';
+            heroUpdated.hidden = updated === '';
+        }
+
+        const email = String(snapshot?.email ?? '').trim();
+        setLinkVisible(heroEmailLink, email ? `mailto:${email}` : '', email !== '');
+
+        const phone = String(snapshot?.phone ?? '').trim();
+        setLinkVisible(heroPhoneLink, phone ? `tel:${phone.replace(/\s/g, '')}` : '', phone !== '');
+
+        let website = String(snapshot?.website ?? '').trim();
+        if (website !== '' && !/^https?:\/\//i.test(website)) {
+            website = `https://${website}`;
+        }
+        setLinkVisible(heroWebsiteLink, website, website !== '');
+    };
+
+    const syncSavedOnlyTabs = (hasId) => {
+        detailModal?.querySelectorAll('[data-organization-tab-saved-only]').forEach((btn) => {
+            if (!(btn instanceof HTMLButtonElement)) {
+                return;
             }
+            btn.hidden = !hasId;
+            btn.disabled = !hasId;
+        });
+    };
+
+    const resetContactsPanel = () => {
+        contactsLoadedForId = '';
+        if (contactsList instanceof HTMLElement) {
+            contactsList.innerHTML = '';
+        }
+        if (contactsEmpty instanceof HTMLElement) {
+            contactsEmpty.hidden = true;
+        }
+        if (contactsStatus instanceof HTMLElement) {
+            contactsStatus.hidden = true;
+            contactsStatus.textContent = '';
+        }
+    };
+
+    const resetMailExchangesPanel = () => {
+        mailExchangesLoadedForId = '';
+        if (mailExchangesList instanceof HTMLElement) {
+            mailExchangesList.innerHTML = '';
+        }
+        if (mailExchangesEmpty instanceof HTMLElement) {
+            mailExchangesEmpty.hidden = true;
+        }
+        if (mailExchangesStatus instanceof HTMLElement) {
+            mailExchangesStatus.hidden = true;
+            mailExchangesStatus.textContent = '';
+        }
+    };
+
+    const contactDetailUrl = (contactId) => {
+        if (!contactsUrl || !contactId) {
+            return '#';
+        }
+        const url = new URL(contactsUrl, window.location.origin);
+        url.searchParams.set('harmony_contact', String(contactId));
+        return url.toString();
+    };
+
+    const renderOrganizationContacts = (contacts) => {
+        if (!(contactsList instanceof HTMLElement)) {
+            return;
+        }
+        contactsList.innerHTML = '';
+        if (!Array.isArray(contacts) || contacts.length === 0) {
+            if (contactsEmpty instanceof HTMLElement) {
+                contactsEmpty.hidden = false;
+            }
+            return;
+        }
+        if (contactsEmpty instanceof HTMLElement) {
+            contactsEmpty.hidden = true;
+        }
+
+        contacts.forEach((contact) => {
+            const li = document.createElement('li');
+            li.className = 'organization-contacts__item';
+
+            const link = document.createElement('a');
+            link.className = 'organization-contacts__link';
+            link.href = contactDetailUrl(contact.id);
+            const metaParts = [
+                contact.email,
+                contact.stage_label,
+            ].filter((v) => typeof v === 'string' && v.trim() !== '');
+
+            link.innerHTML = `
+                <span class="organization-contacts__avatar" aria-hidden="true">${escapeHtml(contact.initials ?? '?')}</span>
+                <span class="organization-contacts__body">
+                    <span class="organization-contacts__name">${escapeHtml(contact.name ?? '')}</span>
+                    <span class="organization-contacts__meta">${escapeHtml(metaParts.join(' · '))}</span>
+                </span>
+            `;
+            li.appendChild(link);
+            contactsList.appendChild(li);
+        });
+    };
+
+    const renderMailExchangeThreads = (threads) => {
+        if (!(mailExchangesList instanceof HTMLElement)) {
+            return;
+        }
+        mailExchangesList.innerHTML = '';
+        if (!Array.isArray(threads) || threads.length === 0) {
+            if (mailExchangesEmpty instanceof HTMLElement) {
+                mailExchangesEmpty.hidden = false;
+            }
+            return;
+        }
+        if (mailExchangesEmpty instanceof HTMLElement) {
+            mailExchangesEmpty.hidden = true;
+        }
+
+        threads.forEach((thread) => {
+            const article = document.createElement('article');
+            article.className = 'contact-mail-thread';
+
+            const subject = document.createElement('h3');
+            subject.className = 'contact-mail-thread__subject';
+            subject.textContent = thread.subject || '(sans objet)';
+
+            const meta = document.createElement('p');
+            meta.className = 'contact-mail-thread__meta';
+            meta.textContent = [
+                thread.last_date_display,
+                thread.message_count ? `${thread.message_count} message(s)` : '',
+                thread.contact_email ? thread.contact_email : '',
+            ].filter(Boolean).join(' · ');
+
+            const list = document.createElement('ol');
+            list.className = 'contact-mail-thread__messages';
+
+            (thread.messages || []).forEach((message) => {
+                const item = document.createElement('li');
+                item.className = 'contact-mail-thread__message';
+                item.classList.toggle(
+                    'contact-mail-thread__message--out',
+                    message.direction === 'out',
+                );
+                item.classList.toggle(
+                    'contact-mail-thread__message--in',
+                    message.direction !== 'out',
+                );
+
+                const head = document.createElement('p');
+                head.className = 'contact-mail-thread__message-head';
+                const who = message.direction === 'out' ? 'Vous' : (message.from || 'Contact');
+                head.textContent = `${who} · ${message.date_display || ''}`;
+
+                item.appendChild(head);
+
+                const previewText = String(message.preview || '').trim();
+                if (previewText !== '') {
+                    const body = document.createElement('p');
+                    body.className = 'contact-mail-thread__message-body';
+                    body.textContent = previewText;
+                    item.appendChild(body);
+                }
+
+                list.appendChild(item);
+            });
+
+            article.appendChild(subject);
+            article.appendChild(meta);
+            article.appendChild(list);
+            mailExchangesList.appendChild(article);
+        });
+    };
+
+    const loadOrganizationContacts = async (organizationId) => {
+        const id = String(organizationId || '').trim();
+        if (id === '') {
+            resetContactsPanel();
+            return;
+        }
+        if (id === contactsLoadedForId && contactsList instanceof HTMLElement && contactsList.childElementCount > 0) {
+            return;
+        }
+
+        const token = ++contactsLoadToken;
+        if (contactsStatus instanceof HTMLElement) {
+            contactsStatus.hidden = false;
+            contactsStatus.textContent = 'Chargement des contacts…';
+        }
+        if (contactsEmpty instanceof HTMLElement) {
+            contactsEmpty.hidden = true;
+        }
+
+        try {
+            const data = await crmRequest('harmony_get_organization_contacts', { organization_id: id });
+            if (token !== contactsLoadToken) {
+                return;
+            }
+            contactsLoadedForId = id;
+            if (contactsStatus instanceof HTMLElement) {
+                contactsStatus.hidden = true;
+            }
+            renderOrganizationContacts(data.contacts);
+        } catch {
+            if (token !== contactsLoadToken) {
+                return;
+            }
+            if (contactsStatus instanceof HTMLElement) {
+                contactsStatus.textContent = 'Impossible de charger les contacts.';
+            }
+        }
+    };
+
+    const loadOrganizationMailExchanges = async (organizationId) => {
+        const id = String(organizationId || '').trim();
+        if (id === '') {
+            resetMailExchangesPanel();
+            return;
+        }
+        if (id === mailExchangesLoadedForId && mailExchangesList instanceof HTMLElement && mailExchangesList.childElementCount > 0) {
+            return;
+        }
+
+        const token = ++mailExchangesLoadToken;
+        if (mailExchangesStatus instanceof HTMLElement) {
+            mailExchangesStatus.hidden = false;
+            mailExchangesStatus.textContent = 'Chargement des échanges…';
+        }
+        if (mailExchangesEmpty instanceof HTMLElement) {
+            mailExchangesEmpty.hidden = true;
+        }
+
+        try {
+            const data = await crmRequest('harmony_get_organization_mail_exchanges', { organization_id: id });
+            if (token !== mailExchangesLoadToken) {
+                return;
+            }
+            mailExchangesLoadedForId = id;
+            if (mailExchangesStatus instanceof HTMLElement) {
+                mailExchangesStatus.hidden = true;
+            }
+            renderMailExchangeThreads(data.threads);
+        } catch {
+            if (token !== mailExchangesLoadToken) {
+                return;
+            }
+            if (mailExchangesStatus instanceof HTMLElement) {
+                mailExchangesStatus.textContent = 'Impossible de charger l’historique des échanges.';
+            }
+        }
+    };
+
+    const activateOrganizationTab = (tabId) => {
+        if (!detailModal) {
+            return;
+        }
+        const safeId = String(tabId || 'overview');
+        activeTab = safeId;
+
+        detailModal.querySelectorAll('[data-organization-tab]').forEach((btn) => {
+            if (!(btn instanceof HTMLButtonElement) || btn.hidden) {
+                return;
+            }
+            const active = btn.dataset.organizationTab === safeId;
+            btn.classList.toggle('contact-tabs__tab--active', active);
+            btn.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+        detailModal.querySelectorAll('[data-organization-tab-panel]').forEach((panel) => {
+            if (!(panel instanceof HTMLElement)) {
+                return;
+            }
+            panel.hidden = panel.dataset.organizationTabPanel !== safeId;
+        });
+
+        const orgId = idInput instanceof HTMLInputElement ? idInput.value : '';
+        if (safeId === 'contacts') {
+            loadOrganizationContacts(orgId);
+        }
+        if (safeId === 'exchanges') {
+            loadOrganizationMailExchanges(orgId);
         }
     };
 
@@ -318,6 +763,7 @@ export default function organizationsBoard(board) {
         if (!(detailForm instanceof HTMLFormElement)) {
             return;
         }
+        currentOrganization = org ?? null;
         const id = org?.id ? String(org.id) : '';
         if (idInput instanceof HTMLInputElement) {
             idInput.value = id;
@@ -331,11 +777,17 @@ export default function organizationsBoard(board) {
         if (deleteBtn instanceof HTMLButtonElement) {
             deleteBtn.hidden = !id;
         }
+        syncSavedOnlyTabs(Boolean(id));
         syncHero(org);
+        syncOverview(org);
+        resetContactsPanel();
+        resetMailExchangesPanel();
     };
 
     const openOrganizationDetail = async (organizationId) => {
         setDetailFeedback();
+        activateOrganizationTab('overview');
+
         if (organizationId === 'new') {
             fillForm({ name: '' });
             openCrmModal(detailModal, () => {
@@ -347,9 +799,7 @@ export default function organizationsBoard(board) {
         try {
             const data = await crmRequest('harmony_get_organization', { organization_id: organizationId });
             fillForm(data.organization);
-            openCrmModal(detailModal, () => {
-                detailForm?.querySelector('#organization-detail-name')?.focus();
-            });
+            openCrmModal(detailModal);
         } catch (error) {
             const message = error instanceof Error && error.message !== 'request_failed'
                 ? error.message
@@ -360,11 +810,30 @@ export default function organizationsBoard(board) {
 
     const closeDetail = () => {
         closeCrmModal(detailModal, {
-            onClosed: () => setDetailFeedback(),
+            onClosed: () => {
+                setDetailFeedback();
+                currentOrganization = null;
+            },
         });
     };
 
     board.querySelectorAll('[data-organization-row]').forEach(bindRow);
+
+    detailModal?.querySelectorAll('[data-organization-tab]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            if (!(btn instanceof HTMLButtonElement) || btn.disabled || btn.hidden) {
+                return;
+            }
+            activateOrganizationTab(btn.dataset.organizationTab);
+        });
+    });
+
+    detailForm?.querySelectorAll('[data-organization-live]').forEach((input) => {
+        input.addEventListener('input', () => {
+            syncHero();
+            syncOverview();
+        });
+    });
 
     const setSyncFeedback = (message = '', variant = 'info') => {
         if (!(syncFeedback instanceof HTMLElement)) {
@@ -487,6 +956,11 @@ export default function organizationsBoard(board) {
             const data = await crmRequest('harmony_save_organization', payload);
             fillForm(data.organization);
             setDetailFeedback(data.message || 'Organisation enregistrée.', 'success');
+            if (activeTab === 'contacts' || activeTab === 'exchanges') {
+                contactsLoadedForId = '';
+                mailExchangesLoadedForId = '';
+                activateOrganizationTab(activeTab);
+            }
             await fetchList({ page: 1, search: currentSearch });
         } catch (error) {
             const message = error instanceof Error && error.message !== 'request_failed'

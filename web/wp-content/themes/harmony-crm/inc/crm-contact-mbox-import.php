@@ -96,6 +96,10 @@ function harmony_crm_mbox_should_skip_import_email(string $email): bool
         return true;
     }
 
+    if (strlen($local) === 1) {
+        return true;
+    }
+
     $blocked_locals = [
         'noreply',
         'no-reply',
@@ -237,9 +241,16 @@ function harmony_crm_mbox_scan_batch(array $state, int $max_messages): array
 {
     $path = (string) ($state['path'] ?? '');
     $offset = max(0, (int) ($state['offset'] ?? 0));
-    $in_headers = (bool) ($state['in_headers'] ?? false);
+    $message_phase = (string) ($state['message_phase'] ?? 'headers');
+    if (!in_array($message_phase, ['headers', 'body'], true)) {
+        $message_phase = 'headers';
+    }
     /** @var list<string> $header_lines */
     $header_lines = is_array($state['header_lines'] ?? null) ? $state['header_lines'] : [];
+    /** @var array<string, list<string>>|null $pending_headers */
+    $pending_headers = is_array($state['pending_headers'] ?? null) ? $state['pending_headers'] : null;
+    $body_buffer = (string) ($state['body_buffer'] ?? '');
+    $ndjson_path = (string) ($state['index_ndjson'] ?? '');
     /** @var array<string, array{name: string, hits: int}> $address_book */
     $address_book = is_array($state['address_book'] ?? null) ? $state['address_book'] : [];
 
@@ -253,6 +264,20 @@ function harmony_crm_mbox_scan_batch(array $state, int $max_messages): array
         'errors'            => 0,
     ];
 
+    $finalize_message = static function (
+        array $headers,
+        string $body_raw
+    ) use (
+        $ndjson_path,
+        &$address_book,
+        &$stats,
+        &$messages_in_run
+    ): void {
+        harmony_crm_mbox_index_message_into_ndjson($headers, $body_raw, $ndjson_path, $address_book);
+        $stats['messages']++;
+        $messages_in_run++;
+    };
+
     $handle = fopen($path, 'rb');
     if ($handle === false) {
         $state['phase'] = 'failed';
@@ -264,58 +289,57 @@ function harmony_crm_mbox_scan_batch(array $state, int $max_messages): array
     }
 
     $eof = false;
+    $body_read_max = defined('HARMONY_CRM_MBOX_BODY_READ_MAX_BYTES')
+        ? (int) HARMONY_CRM_MBOX_BODY_READ_MAX_BYTES
+        : 65536;
+
     try {
         while (($line = fgets($handle)) !== false && $messages_in_run < $max_messages) {
             if (str_starts_with($line, 'From ')) {
-                if ($header_lines !== []) {
-                    $headers = harmony_crm_mbox_unfold_headers($header_lines);
-                    harmony_crm_mbox_collect_addresses_from_headers($headers, $address_book);
-                    harmony_crm_mbox_index_headers_into_ndjson(
-                        $headers,
-                        (string) ($state['index_ndjson'] ?? '')
-                    );
-                    $stats['messages']++;
-                    $messages_in_run++;
+                if ($message_phase === 'body' && is_array($pending_headers)) {
+                    $finalize_message($pending_headers, $body_buffer);
+                    $pending_headers = null;
+                    $body_buffer = '';
+                } elseif ($message_phase === 'headers' && $header_lines !== []) {
+                    $finalize_message(harmony_crm_mbox_unfold_headers($header_lines), '');
                     $header_lines = [];
                 }
-                $in_headers = true;
+
+                $message_phase = 'headers';
                 continue;
             }
 
-            if (!$in_headers) {
-                continue;
-            }
-
-            if ($line === "\n" || $line === "\r\n") {
-                if ($header_lines !== []) {
-                    $headers = harmony_crm_mbox_unfold_headers($header_lines);
-                    harmony_crm_mbox_collect_addresses_from_headers($headers, $address_book);
-                    harmony_crm_mbox_index_headers_into_ndjson(
-                        $headers,
-                        (string) ($state['index_ndjson'] ?? '')
-                    );
-                    $stats['messages']++;
-                    $messages_in_run++;
+            if ($message_phase === 'headers') {
+                if ($line === "\n" || $line === "\r\n") {
+                    if ($header_lines !== []) {
+                        $pending_headers = harmony_crm_mbox_unfold_headers($header_lines);
+                        $header_lines = [];
+                        $message_phase = 'body';
+                        $body_buffer = '';
+                    }
+                    continue;
                 }
-                $header_lines = [];
-                $in_headers = false;
+
+                $header_lines[] = $line;
                 continue;
             }
 
-            $header_lines[] = $line;
+            if (strlen($body_buffer) < $body_read_max) {
+                $body_buffer .= $line;
+            }
         }
 
         $eof = feof($handle);
-        if ($eof && $header_lines !== []) {
-            $headers = harmony_crm_mbox_unfold_headers($header_lines);
-            harmony_crm_mbox_collect_addresses_from_headers($headers, $address_book);
-            harmony_crm_mbox_index_headers_into_ndjson(
-                $headers,
-                (string) ($state['index_ndjson'] ?? '')
-            );
-            $stats['messages']++;
-            $header_lines = [];
-            $in_headers = false;
+        if ($eof) {
+            if ($message_phase === 'body' && is_array($pending_headers)) {
+                $finalize_message($pending_headers, $body_buffer);
+                $pending_headers = null;
+                $body_buffer = '';
+                $message_phase = 'headers';
+            } elseif ($message_phase === 'headers' && $header_lines !== []) {
+                $finalize_message(harmony_crm_mbox_unfold_headers($header_lines), '');
+                $header_lines = [];
+            }
         }
     } finally {
         $offset = (int) ftell($handle);
@@ -324,21 +348,20 @@ function harmony_crm_mbox_scan_batch(array $state, int $max_messages): array
 
     $stats['addresses'] = count($address_book);
     $state['offset'] = $offset;
-    $state['in_headers'] = $in_headers;
+    $state['message_phase'] = $message_phase;
     $state['header_lines'] = $header_lines;
+    $state['pending_headers'] = $pending_headers;
+    $state['body_buffer'] = $body_buffer;
+    unset($state['in_headers']);
     $state['address_book'] = $address_book;
     $state['stats'] = $stats;
 
     if ($eof) {
-        $pending = [];
-        foreach (array_keys($address_book) as $email) {
-            if (!harmony_crm_mbox_should_skip_import_email($email)) {
-                $pending[] = $email;
-            }
-        }
-        $state['phase'] = 'create';
-        $state['pending_emails'] = $pending;
+        $state['phase'] = 'index';
+        $state['index_ndjson_offset'] = 0;
+        $state['pending_emails'] = [];
         $state['pending_index'] = 0;
+
         return ['done' => false, 'state' => $state];
     }
 
@@ -364,6 +387,7 @@ function harmony_crm_mbox_create_batch(array $state, int $max_contacts): array
         'created'           => 0,
         'skipped_duplicate' => 0,
         'skipped_filtered'  => 0,
+        'skipped_no_exchange' => 0,
         'errors'            => 0,
     ];
 
@@ -405,8 +429,7 @@ function harmony_crm_mbox_create_batch(array $state, int $max_contacts): array
     $state['stats'] = $stats;
 
     if ($index >= count($pending)) {
-        $state['phase'] = 'index';
-        $state['index_ndjson_offset'] = 0;
+        $state['phase'] = 'done';
         if ($stats['created'] > 0) {
             harmony_crm_bump_board_revision();
         }
@@ -474,14 +497,20 @@ function harmony_crm_create_contact_from_mbox_import(array $row): int
 
     $post_id = (int) $post_id;
     update_post_meta($post_id, '_harmony_stage', $stage);
-    update_post_meta($post_id, '_harmony_company', '');
     update_post_meta($post_id, '_harmony_email', $email);
     update_post_meta($post_id, '_harmony_phone', '');
     update_post_meta($post_id, '_harmony_notes', __('Contact importé depuis une archive Gmail (.mbox).', 'default'));
 
+    $identity = function_exists('harmony_crm_infer_contact_identity_from_email')
+        ? harmony_crm_infer_contact_identity_from_email($email)
+        : ['company' => '', 'website' => ''];
+
+    update_post_meta($post_id, '_harmony_company', sanitize_text_field((string) ($identity['company'] ?? '')));
+
     harmony_crm_save_contact_profile_meta($post_id, [
         'source'   => 'import_gmail',
         'priority' => 'medium',
+        'website'  => (string) ($identity['website'] ?? ''),
     ]);
 
     return $post_id;
@@ -688,9 +717,10 @@ function harmony_crm_mbox_send_import_finished_response(string $import_id, array
         'done'     => true,
         'stats'    => $stats,
         'message'  => sprintf(
-            __('%1$d contact(s) créé(s), %2$d déjà présent(s). Historique e-mail indexé.', 'default'),
+            __('%1$d contact(s) créé(s), %2$d déjà présent(s), %3$d adresse(s) sans échange bilatéral ignorée(s). Historique e-mail indexé.', 'default'),
             (int) ($stats['created'] ?? 0),
-            (int) ($stats['skipped_duplicate'] ?? 0)
+            (int) ($stats['skipped_duplicate'] ?? 0),
+            (int) ($stats['skipped_no_exchange'] ?? 0)
         ),
         'revision' => harmony_crm_get_board_revision(),
     ]);
@@ -712,10 +742,11 @@ function harmony_crm_mbox_import_progress_message(array $state): string
 
     if ($phase === 'create') {
         return sprintf(
-            /* translators: 1: created, 2: duplicates skipped */
-            __('Création des contacts… %1$d créé(s), %2$d déjà en base.', 'default'),
+            /* translators: 1: created, 2: duplicates skipped, 3: skipped without bilateral exchange */
+            __('Création des contacts (échanges bilatéraux)… %1$d créé(s), %2$d déjà en base, %3$d ignoré(s) sans échange.', 'default'),
             (int) ($stats['created'] ?? 0),
-            (int) ($stats['skipped_duplicate'] ?? 0)
+            (int) ($stats['skipped_duplicate'] ?? 0),
+            (int) ($stats['skipped_no_exchange'] ?? 0)
         );
     }
 
@@ -755,14 +786,14 @@ function harmony_crm_ajax_import_contacts_mbox(): void
             $state = $result['state'];
             harmony_crm_mbox_save_import_state($import_id, $state);
 
-            if ($phase === 'scan' && ($state['phase'] ?? '') === 'create') {
-                $result = harmony_crm_mbox_create_batch($state, HARMONY_CRM_MBOX_CREATE_CONTACTS_PER_BATCH);
+            if ($phase === 'scan' && ($state['phase'] ?? '') === 'index') {
+                $result = harmony_crm_mbox_index_build_batch($state, HARMONY_CRM_MBOX_INDEX_BUILD_LINES_BATCH);
                 $state = $result['state'];
                 harmony_crm_mbox_save_import_state($import_id, $state);
             }
 
-            if (($state['phase'] ?? '') === 'index') {
-                $result = harmony_crm_mbox_index_build_batch($state, HARMONY_CRM_MBOX_INDEX_BUILD_LINES_BATCH);
+            if (($state['phase'] ?? '') === 'create') {
+                $result = harmony_crm_mbox_create_batch($state, HARMONY_CRM_MBOX_CREATE_CONTACTS_PER_BATCH);
                 $state = $result['state'];
                 harmony_crm_mbox_save_import_state($import_id, $state);
             }
@@ -790,12 +821,6 @@ function harmony_crm_ajax_import_contacts_mbox(): void
             $state = $result['state'];
             harmony_crm_mbox_save_import_state($import_id, $state);
 
-            if (($state['phase'] ?? '') === 'index') {
-                $result = harmony_crm_mbox_index_build_batch($state, HARMONY_CRM_MBOX_INDEX_BUILD_LINES_BATCH);
-                $state = $result['state'];
-                harmony_crm_mbox_save_import_state($import_id, $state);
-            }
-
             if (($state['phase'] ?? '') === 'done') {
                 harmony_crm_mbox_send_import_finished_response($import_id, $state);
             }
@@ -819,6 +844,12 @@ function harmony_crm_ajax_import_contacts_mbox(): void
                 wp_send_json_error(['message' => __('Indexation des échanges impossible.', 'default')], 500);
             }
 
+            if (($state['phase'] ?? '') === 'create') {
+                $result = harmony_crm_mbox_create_batch($state, HARMONY_CRM_MBOX_CREATE_CONTACTS_PER_BATCH);
+                $state = $result['state'];
+                harmony_crm_mbox_save_import_state($import_id, $state);
+            }
+
             if (($state['phase'] ?? '') === 'done') {
                 harmony_crm_mbox_send_import_finished_response($import_id, $state);
             }
@@ -826,7 +857,7 @@ function harmony_crm_ajax_import_contacts_mbox(): void
             harmony_crm_send_contacts_board_success([
                 'done'      => false,
                 'import_id' => $import_id,
-                'phase'     => 'index',
+                'phase'     => (string) ($state['phase'] ?? 'index'),
                 'progress'  => harmony_crm_mbox_import_progress_message($state),
                 'stats'     => $state['stats'] ?? [],
             ]);
@@ -880,8 +911,10 @@ function harmony_crm_ajax_import_contacts_mbox(): void
         'path'          => $target,
         'phase'         => 'scan',
         'offset'        => 0,
-        'in_headers'    => false,
+        'message_phase' => 'headers',
         'header_lines'  => [],
+        'pending_headers' => null,
+        'body_buffer'   => '',
         'address_book'  => [],
         'pending_emails'=> [],
         'pending_index' => 0,
@@ -894,6 +927,7 @@ function harmony_crm_ajax_import_contacts_mbox(): void
             'created'           => 0,
             'skipped_duplicate' => 0,
             'skipped_filtered'  => 0,
+            'skipped_no_exchange' => 0,
             'errors'            => 0,
         ],
     ];

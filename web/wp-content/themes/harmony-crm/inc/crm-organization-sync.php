@@ -262,6 +262,93 @@ function harmony_crm_guess_organization_name_from_domain(string $domain): string
 }
 
 /**
+ * Devine raison sociale et site web à partir d’un e-mail professionnel.
+ *
+ * @return array{company: string, website: string}
+ */
+function harmony_crm_infer_contact_identity_from_email(string $email): array
+{
+    $empty = ['company' => '', 'website' => ''];
+    $email = harmony_crm_normalize_import_email($email);
+    if ($email === '') {
+        return $empty;
+    }
+
+    $domain = harmony_crm_extract_domain_from_email($email);
+    if ($domain === '') {
+        return $empty;
+    }
+
+    $default_website = 'https://' . $domain;
+    $website = esc_url_raw($default_website);
+    if ($website === false || $website === '') {
+        $website = $default_website;
+    }
+
+    $org_id = harmony_crm_find_organization_id_by_domain($domain);
+    if ($org_id > 0) {
+        $org_name = trim(get_the_title($org_id));
+        $org_website = trim((string) get_post_meta($org_id, '_harmony_org_website', true));
+        if ($org_website !== '') {
+            $parsed = esc_url_raw($org_website);
+            if ($parsed !== false && $parsed !== '') {
+                $website = $parsed;
+            }
+        }
+
+        return [
+            'company' => $org_name !== '' ? $org_name : harmony_crm_guess_organization_name_from_domain($domain),
+            'website' => $website,
+        ];
+    }
+
+    return [
+        'company' => harmony_crm_guess_organization_name_from_domain($domain),
+        'website' => $website,
+    ];
+}
+
+/**
+ * Complète entreprise et site web si vides (domaine pro ou organisation liée).
+ */
+function harmony_crm_enrich_contact_identity_from_email(int $contact_id): bool
+{
+    if ($contact_id <= 0 || get_post_type($contact_id) !== HARMONY_CRM_CONTACT_POST_TYPE) {
+        return false;
+    }
+
+    $email = harmony_crm_normalize_import_email((string) get_post_meta($contact_id, '_harmony_email', true));
+    if ($email === '') {
+        return false;
+    }
+
+    $company = trim((string) get_post_meta($contact_id, '_harmony_company', true));
+    $website = trim((string) get_post_meta($contact_id, '_harmony_website', true));
+    if ($company !== '' && $website !== '') {
+        return false;
+    }
+
+    $inferred = harmony_crm_infer_contact_identity_from_email($email);
+    $changed = false;
+
+    if ($company === '' && ($inferred['company'] ?? '') !== '') {
+        update_post_meta($contact_id, '_harmony_company', sanitize_text_field((string) $inferred['company']));
+        $changed = true;
+    }
+
+    if ($website === '' && ($inferred['website'] ?? '') !== '') {
+        update_post_meta(
+            $contact_id,
+            '_harmony_website',
+            harmony_crm_sanitize_contact_profile_field('website', (string) $inferred['website'])
+        );
+        $changed = true;
+    }
+
+    return $changed;
+}
+
+/**
  * @return array{name: string, website: string, favicon_url: string, favicon_attachment_id: int}
  */
 function harmony_crm_fetch_organization_metadata_for_domain(string $domain): array
@@ -422,6 +509,19 @@ function harmony_crm_link_contacts_to_organization(array $contact_ids, int $orga
         }
         update_post_meta($contact_id, '_harmony_organization_id', $organization_id);
         update_post_meta($contact_id, '_harmony_company', $organization_name);
+
+        $org_website = trim((string) get_post_meta($organization_id, '_harmony_org_website', true));
+        if ($org_website !== '') {
+            $existing_website = trim((string) get_post_meta($contact_id, '_harmony_website', true));
+            if ($existing_website === '') {
+                update_post_meta(
+                    $contact_id,
+                    '_harmony_website',
+                    harmony_crm_sanitize_contact_profile_field('website', $org_website)
+                );
+            }
+        }
+
         $linked++;
     }
 

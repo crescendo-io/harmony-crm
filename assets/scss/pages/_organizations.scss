@@ -111,8 +111,104 @@
 
 .organizations-board__org-cell {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 1rem;
+}
+
+.organizations-board__org-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    min-width: 0;
+}
+
+.organizations-board__org-domain {
+    font-size: 1.25rem;
+    font-weight: 500;
+    color: var(--color-text-secondary);
+}
+
+.organizations-board__org-notes {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    font-size: 1.25rem;
+    line-height: 1.4;
+    color: var(--color-text-secondary);
+}
+
+.organizations-board__meta-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.organizations-board__meta-link {
+    font-size: 1.35rem;
+    color: var(--color-text-primary);
+    text-decoration: none;
+    word-break: break-word;
+
+    &:hover,
+    &:focus-visible {
+        text-decoration: underline;
+        outline: none;
+    }
+}
+
+.organizations-board__meta-muted {
+    color: var(--color-text-secondary);
+}
+
+.organizations-board__cell--location {
+    font-size: 1.35rem;
+}
+
+.organizations-board__location-line {
+    display: block;
+
+    &--city {
+        margin-top: 0.25rem;
+        color: var(--color-text-secondary);
+    }
+}
+
+.organizations-board__cell--stats {
+    white-space: nowrap;
+}
+
+.organizations-board__contacts-count {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.organizations-board__badge {
+    display: inline-block;
+    margin-top: 0.5rem;
+    padding: 0.2rem 0.55rem;
+    border-radius: 999px;
+    font-size: 1.1rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+
+    &--exchange {
+        color: #067647;
+        background: #ecfdf3;
+        border: 1px solid #abefc6;
+    }
+}
+
+.organizations-board__cell--org {
+    min-width: 18rem;
+}
+
+.organizations-board__cell--contact {
+    min-width: 14rem;
 }
 
 .organizations-board__avatar {
@@ -159,93 +255,108 @@
     border-top: 1px solid var(--color-border);
 }
 
-.organization-detail__header {
-    position: relative;
-    padding: 2rem 2rem 1.2rem;
-    border-bottom: 1px solid var(--color-border);
-}
-
-.organization-detail__hero-top {
-    display: flex;
-    align-items: center;
-    gap: 1.2rem;
-    padding-right: 3rem;
-}
-
-.organization-detail__avatar {
-    display: inline-flex;
-    flex-shrink: 0;
-    align-items: center;
-    justify-content: center;
-    width: 4.8rem;
-    height: 4.8rem;
-    border-radius: var(--radius-lg);
-    font-size: 1.6rem;
-    font-weight: 700;
-    color: var(--color-text-primary);
-    background: var(--color-surface-muted);
-    border: 1px solid var(--color-border);
-
-    &--favicon {
+.contact-hero--organization {
+    .contact-hero__avatar--favicon {
         padding: 0.4rem;
         background: #fff;
+
+        img {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+        }
     }
-
-    img {
-        width: 100%;
-        height: 100%;
-        object-fit: contain;
-        border-radius: inherit;
-    }
 }
 
-.organization-detail__name {
-    margin: 0;
-    font-size: 2rem;
-    font-weight: 700;
-    line-height: 1.25;
-    color: var(--color-text-primary);
-}
-
-.organization-detail__meta {
-    margin: 0.4rem 0 0;
-    font-size: 1.4rem;
-    color: var(--color-text-secondary);
-}
-
-.organization-detail__form {
+.organization-detail-form {
     display: flex;
     flex-direction: column;
     flex: 1;
     min-height: 0;
 }
 
-.organization-detail__fields {
-    flex: 1;
-    padding: 1.6rem 2rem 2rem;
-    overflow-y: auto;
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 0 1.2rem;
-
-    .crm-field--full {
-        grid-column: 1 / -1;
-    }
+.organization-contacts__intro,
+.organization-contacts__status,
+.organization-contacts__empty {
+    margin: 0 0 1.2rem;
+    font-size: 1.35rem;
+    color: var(--color-text-secondary);
 }
 
-.organization-detail__actions {
-    flex-shrink: 0;
-    padding: 1.2rem 2rem 2rem;
-    border-top: 1px solid var(--color-border);
+.organization-contacts__list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
 }
 
-.crm-modal__btn--danger {
-    color: #b42318;
+.organization-contacts__link {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    padding: 1rem 1.2rem;
+    border-radius: var(--radius-md);
+    text-decoration: none;
+    color: inherit;
+    border: 1px solid var(--color-border);
+    background: var(--color-surface-muted);
+    transition: background-color 0.15s ease, border-color 0.15s ease;
 
     &:hover,
     &:focus-visible {
+        background: var(--color-surface);
+        border-color: var(--color-text-muted);
+        outline: none;
+    }
+}
+
+.organization-contacts__avatar {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: 3.6rem;
+    height: 3.6rem;
+    border-radius: 999px;
+    font-size: 1.3rem;
+    font-weight: 600;
+    color: var(--color-text-primary);
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+}
+
+.organization-contacts__body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    min-width: 0;
+}
+
+.organization-contacts__name {
+    font-weight: 600;
+    color: var(--color-text-primary);
+}
+
+.organization-contacts__meta {
+    font-size: 1.3rem;
+    color: var(--color-text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.crm-modal__btn--ghost.crm-modal__btn--danger {
+    color: #b42318;
+    background: var(--color-surface);
+    border-color: #fecdca;
+
+    &:hover:not(:disabled),
+    &:focus-visible {
         color: #912018;
         background: #fef3f2;
+        border-color: #fda29b;
     }
 }
 
@@ -265,7 +376,4 @@
         overflow-x: auto;
     }
 
-    .organization-detail__fields {
-        grid-template-columns: 1fr;
-    }
 }

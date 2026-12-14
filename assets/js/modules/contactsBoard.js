@@ -63,6 +63,91 @@ export default function contactsBoard(board) {
         syncHorizontalScroll(headScroller, bodyScroller);
     }
 
+    let dragScrollFrame = 0;
+    let dragScrollVelocity = 0;
+
+    const stopPipelineDragScroll = () => {
+        dragScrollVelocity = 0;
+        if (dragScrollFrame) {
+            window.cancelAnimationFrame(dragScrollFrame);
+            dragScrollFrame = 0;
+        }
+    };
+
+    const stepPipelineDragScroll = () => {
+        if (!(bodyScroller instanceof HTMLElement) || dragScrollVelocity === 0) {
+            dragScrollFrame = 0;
+            return;
+        }
+        bodyScroller.scrollLeft += dragScrollVelocity;
+        dragScrollFrame = window.requestAnimationFrame(stepPipelineDragScroll);
+    };
+
+    const updatePipelineDragScrollFromPointer = (clientX) => {
+        if (!(bodyScroller instanceof HTMLElement) || !draggedCard) {
+            stopPipelineDragScroll();
+            return;
+        }
+
+        const rect = bodyScroller.getBoundingClientRect();
+        const edge = 80;
+        const maxSpeed = 22;
+        let velocity = 0;
+
+        if (clientX < rect.left + edge) {
+            const intensity = (rect.left + edge - clientX) / edge;
+            velocity = -maxSpeed * Math.min(1, Math.max(0, intensity));
+        } else if (clientX > rect.right - edge) {
+            const intensity = (clientX - (rect.right - edge)) / edge;
+            velocity = maxSpeed * Math.min(1, Math.max(0, intensity));
+        }
+
+        dragScrollVelocity = velocity;
+        if (velocity !== 0 && !dragScrollFrame) {
+            dragScrollFrame = window.requestAnimationFrame(stepPipelineDragScroll);
+        }
+        if (velocity === 0) {
+            stopPipelineDragScroll();
+        }
+    };
+
+    const onPipelineDragOver = (event) => {
+        if (!draggedCard) {
+            return;
+        }
+        updatePipelineDragScrollFromPointer(event.clientX);
+    };
+
+    const onWheelDuringCardDrag = (event) => {
+        if (!draggedCard || !(bodyScroller instanceof HTMLElement)) {
+            return;
+        }
+
+        let delta = event.deltaX;
+        if (delta === 0 && event.shiftKey && event.deltaY !== 0) {
+            delta = event.deltaY;
+        }
+        if (delta === 0) {
+            return;
+        }
+
+        event.preventDefault();
+        bodyScroller.scrollLeft += delta;
+    };
+
+    const enablePipelineDragScrollAssist = () => {
+        document.addEventListener('dragover', onPipelineDragOver);
+        bodyScroller?.addEventListener('wheel', onWheelDuringCardDrag, { passive: false });
+        headScroller?.addEventListener('wheel', onWheelDuringCardDrag, { passive: false });
+    };
+
+    const disablePipelineDragScrollAssist = () => {
+        document.removeEventListener('dragover', onPipelineDragOver);
+        bodyScroller?.removeEventListener('wheel', onWheelDuringCardDrag);
+        headScroller?.removeEventListener('wheel', onWheelDuringCardDrag);
+        stopPipelineDragScroll();
+    };
+
     const initFloatingTooltips = (root) => {
         let floatingTooltip = document.querySelector('.crm-floating-tooltip');
         if (!floatingTooltip) {
@@ -647,9 +732,11 @@ export default function contactsBoard(board) {
             card.classList.add('contacts-board__card--dragging');
             event.dataTransfer.effectAllowed = 'move';
             event.dataTransfer.setData('text/plain', card.dataset.contactId || '');
+            enablePipelineDragScrollAssist();
         });
 
         card.addEventListener('dragend', () => {
+            disablePipelineDragScrollAssist();
             clearDragoverStates();
             draggedCard = null;
             sourceList = null;
@@ -829,7 +916,9 @@ export default function contactsBoard(board) {
     const contactDemoNotice = contactDetailModal?.querySelector('[data-contact-demo-notice]');
     const contactFeedback = contactDetailModal?.querySelector('[data-contact-detail-feedback]');
     const contactSaveBtn = contactDetailModal?.querySelector('[data-contact-detail-save]');
+    const contactDeleteBtn = contactDetailModal?.querySelector('[data-contact-delete]');
     const contactHiddenId = contactDetailModal?.querySelector('[data-contact-detail-id]');
+    const contactDeleteModal = document.querySelector('[data-contact-delete-modal]');
     const contactTabsRoot = contactDetailModal?.querySelector('[data-contact-tabs]');
     const mailExchangesList = contactDetailModal?.querySelector('[data-contact-mail-exchanges-list]');
     const mailExchangesEmpty = contactDetailModal?.querySelector('[data-contact-mail-exchanges-empty]');
@@ -959,6 +1048,7 @@ export default function contactsBoard(board) {
     const syncModalBodyLock = () => {
         const open = (deleteModal instanceof HTMLElement && !deleteModal.hidden)
             || (contactDetailModal instanceof HTMLElement && !contactDetailModal.hidden)
+            || (contactDeleteModal instanceof HTMLElement && !contactDeleteModal.hidden)
             || (customFieldDeleteModal instanceof HTMLElement && !customFieldDeleteModal.hidden)
             || (customFieldsManageModal instanceof HTMLElement && !customFieldsManageModal.hidden)
             || (mboxImportModal instanceof HTMLElement && !mboxImportModal.hidden);
@@ -1270,6 +1360,15 @@ export default function contactsBoard(board) {
                 head.textContent = `${who} · ${message.date_display || ''}`;
 
                 item.appendChild(head);
+
+                const previewText = String(message.preview || '').trim();
+                if (previewText !== '') {
+                    const body = document.createElement('p');
+                    body.className = 'contact-mail-thread__message-body';
+                    body.textContent = previewText;
+                    item.appendChild(body);
+                }
+
                 list.appendChild(item);
             });
 
@@ -1782,7 +1881,104 @@ export default function contactsBoard(board) {
         if (contactDemoNotice instanceof HTMLElement) {
             contactDemoNotice.hidden = !isDemo;
         }
+        if (contactDeleteBtn instanceof HTMLButtonElement) {
+            const id = String(contact.id || '').trim();
+            const canDelete = !isDemo && id !== '' && !id.startsWith('demo-');
+            contactDeleteBtn.hidden = !canDelete;
+        }
         setContactFormReadonly(isDemo, { allowCustomFields: isDemo });
+    };
+
+    const removeContactFromBoard = (contactId) => {
+        const id = String(contactId || '').trim();
+        if (id === '') {
+            return;
+        }
+        const card = findContactCard(id);
+        if (card instanceof HTMLElement) {
+            const list = card.closest('.contacts-board__cards');
+            const topsBefore = list instanceof HTMLElement ? snapshotCardTops(list) : null;
+            card.remove();
+            if (list instanceof HTMLElement) {
+                if (topsBefore) {
+                    playReflowAnimation(list, topsBefore);
+                }
+                updateColumnBadge(list);
+            }
+        }
+        if (countEl) {
+            const match = countEl.textContent?.match(/\d+/);
+            const current = match ? parseInt(match[0], 10) : 0;
+            if (Number.isFinite(current) && current > 0) {
+                updateTotalCount(current - 1);
+            }
+        }
+    };
+
+    const closeContactDeleteModal = () => {
+        closeCrmModal(contactDeleteModal);
+    };
+
+    const openContactDeleteModal = () => {
+        if (!(contactDeleteModal instanceof HTMLElement) || !(contactDeleteBtn instanceof HTMLButtonElement)) {
+            return;
+        }
+        if (contactDeleteBtn.hidden) {
+            return;
+        }
+
+        const contactId = contactHiddenId instanceof HTMLInputElement ? contactHiddenId.value.trim() : '';
+        if (contactId === '' || contactId.startsWith('demo-')) {
+            return;
+        }
+
+        const nameInput = contactForm?.querySelector('#contact-detail-name');
+        const name = nameInput instanceof HTMLInputElement ? nameInput.value.trim() : '';
+        const textEl = contactDeleteModal.querySelector('[data-contact-delete-modal-text]');
+        if (textEl instanceof HTMLElement) {
+            textEl.textContent = name !== ''
+                ? `Voulez-vous supprimer définitivement le contact « ${name} » ? Cette action est irréversible.`
+                : 'Voulez-vous supprimer définitivement ce contact ? Cette action est irréversible.';
+        }
+
+        openCrmModal(contactDeleteModal, {
+            onOpened: () => contactDeleteModal.querySelector('[data-contact-delete-modal-confirm]')?.focus(),
+        });
+    };
+
+    const confirmContactDelete = async () => {
+        const contactId = contactHiddenId instanceof HTMLInputElement ? contactHiddenId.value.trim() : '';
+        if (contactId === '' || contactId.startsWith('demo-')) {
+            return;
+        }
+
+        const confirmBtn = contactDeleteModal?.querySelector('[data-contact-delete-modal-confirm]');
+        if (confirmBtn instanceof HTMLButtonElement) {
+            confirmBtn.disabled = true;
+        }
+        if (contactDeleteBtn instanceof HTMLButtonElement) {
+            contactDeleteBtn.disabled = true;
+        }
+
+        try {
+            await crmRequest('harmony_delete_contact', { contact_id: contactId });
+            closeContactDeleteModal();
+            closeContactDetailModal();
+            removeContactFromBoard(contactId);
+        } catch (error) {
+            const message = error instanceof Error && error.message !== 'request_failed'
+                ? error.message
+                : 'Suppression impossible.';
+            setContactFeedback(message);
+            closeContactDeleteModal();
+        } finally {
+            if (confirmBtn instanceof HTMLButtonElement) {
+                confirmBtn.disabled = false;
+            }
+            if (contactDeleteBtn instanceof HTMLButtonElement) {
+                contactDeleteBtn.disabled = false;
+            }
+        }
     };
 
     const closeContactDetailModal = () => {
@@ -1813,6 +2009,9 @@ export default function contactsBoard(board) {
         openCrmModal(contactDetailModal);
         setContactFeedback();
         setContactFormReadonly(true);
+        if (contactDeleteBtn instanceof HTMLButtonElement) {
+            contactDeleteBtn.hidden = true;
+        }
         if (contactDemoNotice instanceof HTMLElement) {
             contactDemoNotice.hidden = true;
         }
@@ -1884,6 +2083,7 @@ export default function contactsBoard(board) {
     const removeColumnFromDom = (stage) => {
         board.querySelector(`.contacts-board__column-header[data-stage="${CSS.escape(stage)}"]`)?.remove();
         board.querySelector(`.contacts-board__column[data-stage="${CSS.escape(stage)}"]`)?.remove();
+        scheduleSyncPipelineColumnWidths();
     };
 
     const bindDeleteButton = (button) => {
@@ -1983,6 +2183,88 @@ export default function contactsBoard(board) {
     const headTrack = board.querySelector('.contacts-board__track--headers');
     const bodyTrack = board.querySelector('.contacts-board__track--body');
     const countEl = board.closest('.contacts-page')?.querySelector('.contacts-board__count');
+
+    let syncPipelineWidthsFrame = 0;
+
+    const syncPipelineColumnWidths = () => {
+        if (!(headTrack instanceof HTMLElement) || !(bodyTrack instanceof HTMLElement)) {
+            return;
+        }
+
+        const headers = [...headTrack.querySelectorAll(':scope > .contacts-board__column-header')];
+        const columns = [...bodyTrack.querySelectorAll(':scope > .contacts-board__column')];
+
+        headTrack.style.removeProperty('grid-template-columns');
+        bodyTrack.style.removeProperty('grid-template-columns');
+        headTrack.style.removeProperty('width');
+        bodyTrack.style.removeProperty('width');
+
+        if (headers.length === 0 || headers.length !== columns.length) {
+            return;
+        }
+
+        headers.forEach((el) => el.style.removeProperty('width'));
+        columns.forEach((el) => el.style.removeProperty('width'));
+
+        const minColumnPx = 260;
+        const widths = headers.map((header, index) => {
+            const column = columns[index];
+            const headerWidth = header.getBoundingClientRect().width;
+            const columnWidth = column.getBoundingClientRect().width;
+            return Math.ceil(Math.max(headerWidth, columnWidth, minColumnPx));
+        });
+
+        const scrollBody = bodyTrack.parentElement;
+        const availableWidth = scrollBody instanceof HTMLElement ? scrollBody.clientWidth : 0;
+        const gapValue = getComputedStyle(headTrack).columnGap || getComputedStyle(headTrack).gap || '0';
+        const gapPx = Number.parseFloat(gapValue) || 0;
+        const columnCount = widths.length;
+        const gapsTotal = gapPx * Math.max(0, columnCount - 1);
+        let totalWidth = widths.reduce((sum, width) => sum + width, 0) + gapsTotal;
+
+        let finalWidths = widths;
+        if (availableWidth > 0 && columnCount > 0 && totalWidth < availableWidth) {
+            const extra = availableWidth - totalWidth;
+            const share = extra / columnCount;
+            finalWidths = widths.map((width) => Math.floor(width + share));
+            const distributed = finalWidths.reduce((sum, width) => sum + width, 0) + gapsTotal;
+            const remainder = availableWidth - distributed;
+            if (remainder !== 0) {
+                finalWidths[columnCount - 1] += remainder;
+            }
+            headTrack.style.width = '100%';
+            bodyTrack.style.width = '100%';
+        }
+
+        const template = finalWidths.map((width) => `${width}px`).join(' ');
+        headTrack.style.gridTemplateColumns = template;
+        bodyTrack.style.gridTemplateColumns = template;
+    };
+
+    const scheduleSyncPipelineColumnWidths = () => {
+        window.cancelAnimationFrame(syncPipelineWidthsFrame);
+        syncPipelineWidthsFrame = requestAnimationFrame(() => {
+            syncPipelineColumnWidths();
+        });
+    };
+
+    if (typeof ResizeObserver === 'function') {
+        const pipelineResizeObserver = new ResizeObserver(() => {
+            scheduleSyncPipelineColumnWidths();
+        });
+        if (headTrack instanceof HTMLElement) {
+            pipelineResizeObserver.observe(headTrack);
+        }
+        if (bodyTrack instanceof HTMLElement) {
+            pipelineResizeObserver.observe(bodyTrack);
+        }
+        if (board instanceof HTMLElement) {
+            pipelineResizeObserver.observe(board);
+        }
+    }
+
+    window.addEventListener('resize', scheduleSyncPipelineColumnWidths, { passive: true });
+    scheduleSyncPipelineColumnWidths();
 
     const escapeHtml = (text) => {
         const node = document.createElement('div');
@@ -2830,6 +3112,7 @@ export default function contactsBoard(board) {
                 bodyTrack.append(section);
             }
         });
+        scheduleSyncPipelineColumnWidths();
     };
 
     const formatContactDate = (contact) => {
@@ -3042,6 +3325,7 @@ export default function contactsBoard(board) {
             }
 
             ensureAllCardsDraggable();
+            scheduleSyncPipelineColumnWidths();
             return;
         }
 
@@ -3139,6 +3423,7 @@ export default function contactsBoard(board) {
         }
 
         ensureAllCardsDraggable();
+        scheduleSyncPipelineColumnWidths();
     };
 
     const pollBoardState = async () => {
@@ -3469,6 +3754,17 @@ export default function contactsBoard(board) {
         el.addEventListener('click', closeCustomFieldDeleteModal);
     });
 
+    contactDeleteBtn?.addEventListener('click', () => {
+        openContactDeleteModal();
+    });
+
+    contactDeleteModal?.querySelectorAll('[data-contact-delete-modal-close]').forEach((el) => {
+        el.addEventListener('click', closeContactDeleteModal);
+    });
+    contactDeleteModal?.querySelector('[data-contact-delete-modal-confirm]')?.addEventListener('click', () => {
+        confirmContactDelete();
+    });
+
     customFieldDeleteModal?.querySelector('[data-contact-custom-field-delete-confirm]')?.addEventListener('click', () => {
         confirmCustomFieldDelete();
     });
@@ -3602,6 +3898,10 @@ export default function contactsBoard(board) {
         if (event.key !== 'Escape') {
             return;
         }
+        if (contactDeleteModal instanceof HTMLElement && !contactDeleteModal.hidden) {
+            closeContactDeleteModal();
+            return;
+        }
         if (customFieldDeleteModal instanceof HTMLElement && !customFieldDeleteModal.hidden) {
             closeCustomFieldDeleteModal();
             return;
@@ -3665,6 +3965,7 @@ export default function contactsBoard(board) {
             }
 
             focusColumnTitle(slug);
+            scheduleSyncPipelineColumnWidths();
         } catch (error) {
             // silencieux : l’utilisateur peut réessayer
         } finally {
@@ -3675,6 +3976,11 @@ export default function contactsBoard(board) {
     renderCustomFieldMounts();
 
     initColumnLazyLoad();
+
+    const deepLinkContactId = new URLSearchParams(window.location.search).get('harmony_contact');
+    if (deepLinkContactId) {
+        openContactDetailModal(deepLinkContactId);
+    }
 
     startBoardSync();
 }

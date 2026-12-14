@@ -55,6 +55,10 @@ function harmony_crm_get_app_nav_url(string $slug): string
         }
     }
 
+    if ($slug === 'agenda') {
+        return harmony_crm_get_agenda_page_url();
+    }
+
     $page = get_page_by_path($slug);
     if ($page instanceof WP_Post && $page->post_status === 'publish') {
         return (string) get_permalink($page);
@@ -78,6 +82,10 @@ function harmony_crm_is_app_nav_active(string $slug): bool
 
     if ($slug === 'organisations') {
         return is_page_template(HARMONY_CRM_TEMPLATE_ORGANIZATIONS) || is_page('organisations');
+    }
+
+    if ($slug === 'agenda') {
+        return is_page_template(HARMONY_CRM_TEMPLATE_AGENDA) || is_page('agenda');
     }
 
     return is_page($slug);

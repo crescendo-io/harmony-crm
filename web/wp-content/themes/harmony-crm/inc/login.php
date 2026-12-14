@@ -6,6 +6,7 @@ const HARMONY_CRM_TEMPLATE_LOGIN = 'page-templates/template-login.php';
 const HARMONY_CRM_TEMPLATE_DASHBOARD = 'page-templates/template-dashboard.php';
 const HARMONY_CRM_TEMPLATE_CONTACTS = 'page-templates/template-contacts.php';
 const HARMONY_CRM_TEMPLATE_ORGANIZATIONS = 'page-templates/template-organisations.php';
+const HARMONY_CRM_TEMPLATE_AGENDA = 'page-templates/template-agenda.php';
 
 /**
  * Page publiée qui utilise un template de page donné.
@@ -95,6 +96,25 @@ function harmony_crm_get_organizations_page_url(): string
     }
 
     return home_url('/organisations/');
+}
+
+/**
+ * URL de la page agenda.
+ */
+function harmony_crm_get_agenda_page_url(): string
+{
+    $url = harmony_crm_get_page_url_by_template(HARMONY_CRM_TEMPLATE_AGENDA);
+
+    if ($url !== '') {
+        return $url;
+    }
+
+    $page = get_page_by_path('agenda');
+    if ($page instanceof WP_Post && $page->post_status === 'publish') {
+        return (string) get_permalink($page);
+    }
+
+    return home_url('/agenda/');
 }
 
 /**

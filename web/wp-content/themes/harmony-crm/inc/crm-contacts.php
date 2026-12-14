@@ -1103,6 +1103,10 @@ function harmony_crm_get_contact_detail(string $contact_id): ?array
         return null;
     }
 
+    if (function_exists('harmony_crm_enrich_contact_identity_from_email')) {
+        harmony_crm_enrich_contact_identity_from_email($post_id);
+    }
+
     $formatted = harmony_crm_format_contact_detail(harmony_crm_map_post_to_contact($post));
     $formatted = harmony_crm_append_contact_tasks_to_detail(
         $formatted,
@@ -1552,6 +1556,35 @@ function harmony_crm_ajax_update_contact(): void
     harmony_crm_send_contacts_board_success(['contact' => $contact]);
 }
 add_action('wp_ajax_harmony_update_contact', 'harmony_crm_ajax_update_contact');
+
+function harmony_crm_ajax_delete_contact(): void
+{
+    harmony_crm_assert_pipeline_ajax_request();
+
+    $contact_id_raw = isset($_POST['contact_id']) ? sanitize_text_field(wp_unslash((string) $_POST['contact_id'])) : '';
+    if ($contact_id_raw === '' || harmony_crm_is_demo_contact_id($contact_id_raw)) {
+        wp_send_json_error(['message' => __('Contact introuvable.', 'default')], 404);
+    }
+
+    $contact_id = (int) $contact_id_raw;
+    if ($contact_id <= 0 || get_post_type($contact_id) !== HARMONY_CRM_CONTACT_POST_TYPE) {
+        wp_send_json_error(['message' => __('Contact introuvable.', 'default')], 404);
+    }
+
+    if (!current_user_can('delete_post', $contact_id)) {
+        wp_send_json_error(['message' => __('Non autorisé.', 'default')], 403);
+    }
+
+    wp_delete_post($contact_id, true);
+    harmony_crm_bump_board_revision();
+
+    wp_send_json_success([
+        'deleted'    => true,
+        'contact_id' => (string) $contact_id,
+        'message'    => __('Contact supprimé.', 'default'),
+    ]);
+}
+add_action('wp_ajax_harmony_delete_contact', 'harmony_crm_ajax_delete_contact');
 
 /**
  * Endpoint AJAX : renommer une colonne du pipeline.

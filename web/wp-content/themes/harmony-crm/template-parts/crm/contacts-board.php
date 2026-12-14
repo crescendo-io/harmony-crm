@@ -206,6 +206,30 @@ $render_contact_custom_fields_group = static function (string $tab, string $modi
     </div>
 </div>
 
+<div class="crm-modal" data-contact-delete-modal hidden>
+    <div class="crm-modal__backdrop" data-contact-delete-modal-close tabindex="-1" aria-hidden="true"></div>
+    <div
+        class="crm-modal__dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="contact-delete-modal-title"
+        aria-describedby="contact-delete-modal-desc"
+    >
+        <h2 class="crm-modal__title" id="contact-delete-modal-title">
+            <?php esc_html_e('Supprimer le contact', 'default'); ?>
+        </h2>
+        <p class="crm-modal__notice" id="contact-delete-modal-desc" data-contact-delete-modal-text></p>
+        <div class="crm-modal__actions">
+            <button type="button" class="crm-modal__btn crm-modal__btn--ghost" data-contact-delete-modal-close>
+                <?php esc_html_e('Annuler', 'default'); ?>
+            </button>
+            <button type="button" class="crm-modal__btn crm-modal__btn--danger" data-contact-delete-modal-confirm>
+                <?php esc_html_e('Supprimer', 'default'); ?>
+            </button>
+        </div>
+    </div>
+</div>
+
 <?php
 $contact_sources = harmony_crm_get_contact_sources();
 $contact_priorities = harmony_crm_get_contact_priorities();
@@ -336,6 +360,10 @@ $contact_priorities = harmony_crm_get_contact_priorities();
                             <label class="crm-field__label" for="contact-detail-company"><?php esc_html_e('Entreprise', 'default'); ?></label>
                             <input class="crm-field__input" type="text" id="contact-detail-company" name="company" maxlength="120" autocomplete="organization" data-contact-live>
                         </p>
+                        <p class="crm-field">
+                            <label class="crm-field__label" for="contact-detail-website"><?php esc_html_e('Site web', 'default'); ?></label>
+                            <input class="crm-field__input" type="url" id="contact-detail-website" name="website" maxlength="200" placeholder="https://" data-contact-live>
+                        </p>
                         <p class="crm-field crm-field--full">
                             <label class="crm-field__label" for="contact-detail-stage"><?php esc_html_e('Étape du pipeline', 'default'); ?></label>
                             <select class="crm-field__input crm-field__select" id="contact-detail-stage" name="stage" data-contact-detail-stage data-contact-live></select>
@@ -387,10 +415,6 @@ $contact_priorities = harmony_crm_get_contact_priorities();
                         <p class="crm-field">
                             <label class="crm-field__label" for="contact-detail-industry"><?php esc_html_e('Secteur d\'activité', 'default'); ?></label>
                             <input class="crm-field__input" type="text" id="contact-detail-industry" name="industry" maxlength="120" data-contact-live>
-                        </p>
-                        <p class="crm-field">
-                            <label class="crm-field__label" for="contact-detail-website"><?php esc_html_e('Site web', 'default'); ?></label>
-                            <input class="crm-field__input" type="url" id="contact-detail-website" name="website" maxlength="200" placeholder="https://">
                         </p>
                         <p class="crm-field">
                             <label class="crm-field__label" for="contact-detail-source"><?php esc_html_e('Origine du lead', 'default'); ?></label>
@@ -446,7 +470,7 @@ $contact_priorities = harmony_crm_get_contact_priorities();
                 <section class="contact-tab-panel" role="tabpanel" aria-labelledby="contact-tab-exchanges" data-contact-tab-panel="exchanges" hidden>
                     <div class="contact-mail-exchanges" data-contact-mail-exchanges>
                         <p class="contact-mail-exchanges__intro">
-                            <?php esc_html_e('Conversations e-mail issues de votre import Gmail (.mbox). Seuls les fils où vous et le contact avez tous deux envoyé au moins un message sont affichés.', 'default'); ?>
+                            <?php esc_html_e('Conversations e-mail issues de votre import Gmail (.mbox). Seuls les fils où vous et le contact avez tous deux envoyé au moins un message sont affichés, avec un extrait du texte de chaque message. Si vous ne voyez que les dates, réimportez l’archive pour reconstruire l’index.', 'default'); ?>
                         </p>
                         <p class="contact-mail-exchanges__status" data-contact-mail-exchanges-status hidden></p>
                         <p class="contact-mail-exchanges__empty" data-contact-mail-exchanges-empty hidden>
@@ -459,6 +483,10 @@ $contact_priorities = harmony_crm_get_contact_priorities();
 
             <footer class="contact-drawer__footer">
                 <div class="crm-modal__actions contact-detail-form__actions">
+                    <button type="button" class="crm-modal__btn crm-modal__btn--ghost crm-modal__btn--danger" data-contact-delete data-contact-admin-control hidden>
+                        <?php esc_html_e('Supprimer', 'default'); ?>
+                    </button>
+                    <span class="crm-modal__actions-spacer" aria-hidden="true"></span>
                     <button type="button" class="crm-modal__btn crm-modal__btn--ghost" data-modal-close>
                         <?php esc_html_e('Fermer', 'default'); ?>
                     </button>
@@ -620,7 +648,7 @@ $contact_priorities = harmony_crm_get_contact_priorities();
             <?php esc_html_e('Importer des contacts depuis Gmail', 'default'); ?>
         </h2>
         <p class="crm-modal__text">
-            <?php esc_html_e('Choisissez un fichier .mbox issu de Google Takeout (service Mail). Les adresses e-mail trouvées dans vos messages (expéditeurs et destinataires) seront converties en contacts. Les doublons déjà en base sont ignorés.', 'default'); ?>
+            <?php esc_html_e('Choisissez un fichier .mbox issu de Google Takeout (service Mail). Seules les adresses avec au moins un échange bilatéral (vous et le contact avez tous deux envoyé un e-mail) sont importées comme contacts. Les doublons déjà en base sont ignorés.', 'default'); ?>
             <?php if ($mbox_max_upload_bytes > 0) : ?>
                 <?php
                 printf(

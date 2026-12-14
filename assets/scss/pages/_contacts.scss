@@ -179,25 +179,43 @@ $pipeline-column-tints: (
 
 .contacts-board__h-scroll {
     overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-gutter: stable;
     scrollbar-width: thin;
 
     &--head {
-        scrollbar-width: none;
+        margin-bottom: 0;
+        // Même emprise que le scroll horizontal du corps (barre invisible) pour garder les colonnes alignées.
+        scrollbar-color: transparent transparent;
 
         &::-webkit-scrollbar {
-            display: none;
+            height: var(--contacts-board-scrollbar-size, 0.6rem);
+        }
+
+        &::-webkit-scrollbar-thumb {
+            background-color: transparent;
+        }
+
+        &::-webkit-scrollbar-track {
+            background-color: transparent;
         }
     }
 
     &--body {
         padding-bottom: 0.8rem;
+
+        &::-webkit-scrollbar {
+            height: var(--contacts-board-scrollbar-size, 0.6rem);
+        }
     }
 }
 
 .contacts-board__track {
+    --pipeline-col-width: 28rem;
+
     display: grid;
     grid-auto-flow: column;
-    grid-auto-columns: minmax(26rem, 1fr);
+    grid-auto-columns: var(--pipeline-col-width);
     gap: 1.2rem;
     align-items: start;
     width: max-content;
@@ -677,10 +695,15 @@ body.crm-modal-open {
         background: var(--color-surface);
     }
 
-    &--danger {
+    &--danger:not(.crm-modal__btn--ghost) {
         border: none;
         color: var(--color-white);
         background: #b42318;
+
+        &:hover:not(:disabled),
+        &:focus-visible {
+            background: #912018;
+        }
     }
 
     &--primary {
@@ -694,7 +717,8 @@ body.crm-modal-open {
     }
 }
 
-.crm-modal--contact.crm-drawer {
+.crm-modal--contact.crm-drawer,
+.crm-modal--organization.crm-drawer {
     padding: 0;
     place-items: stretch;
 
@@ -733,7 +757,8 @@ body.crm-modal-open {
     transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.crm-modal--contact.crm-modal--open .crm-drawer__panel {
+.crm-modal--contact.crm-modal--open .crm-drawer__panel,
+.crm-modal--organization.crm-modal--open .crm-drawer__panel {
     transform: translateX(0);
 }
 
@@ -1061,6 +1086,15 @@ body.crm-modal-open {
     margin: 0;
     font-size: 1.25rem;
     color: var(--color-text-secondary);
+}
+
+.contact-mail-thread__message-body {
+    margin: 0.45rem 0 0;
+    font-size: 1.35rem;
+    line-height: 1.45;
+    color: var(--color-text-primary);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
 }
 
 .contact-tab-panel[data-contact-tab-panel='notes']:not([hidden]) {
