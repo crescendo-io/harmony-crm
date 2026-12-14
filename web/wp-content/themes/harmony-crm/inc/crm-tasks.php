@@ -842,6 +842,239 @@ function harmony_crm_ajax_create_contact_task(): void
     wp_send_json_success(['task' => $task]);
 }
 
+/**
+ * Identifiants des contacts (réels ou démo) pour l’enrichissement de données.
+ *
+ * @return list<string>
+ */
+function harmony_crm_seed_tasks_contact_ids(): array
+{
+    if (function_exists('harmony_crm_board_uses_demo_contacts') && harmony_crm_board_uses_demo_contacts()) {
+        $ids = [];
+        foreach (harmony_crm_get_demo_contacts() as $contact) {
+            if (!is_array($contact)) {
+                continue;
+            }
+            $id = (string) ($contact['id'] ?? '');
+            if ($id !== '') {
+                $ids[] = $id;
+            }
+        }
+
+        return $ids;
+    }
+
+    $post_ids = get_posts([
+        'post_type'              => HARMONY_CRM_CONTACT_POST_TYPE,
+        'post_status'            => ['publish', 'draft', 'private'],
+        'posts_per_page'         => -1,
+        'fields'                 => 'ids',
+        'no_found_rows'          => true,
+        'update_post_meta_cache' => false,
+        'update_post_term_cache' => false,
+    ]);
+
+    $ids = [];
+    foreach ($post_ids as $post_id) {
+        $post_id = (int) $post_id;
+        if ($post_id > 0) {
+            $ids[] = (string) $post_id;
+        }
+    }
+
+    return $ids;
+}
+
+/**
+ * @return list<int>
+ */
+function harmony_crm_seed_tasks_assignee_ids(): array
+{
+    $ids = [];
+    foreach (get_users([
+        'orderby' => 'ID',
+        'order'   => 'ASC',
+        'fields'  => ['ID'],
+    ]) as $user) {
+        $user_id = (int) $user->ID;
+        if ($user_id > 0 && user_can($user_id, 'edit_posts')) {
+            $ids[] = $user_id;
+        }
+    }
+
+    return $ids;
+}
+
+/**
+ * Génère des tâches de démonstration réparties sur des contacts existants.
+ */
+function harmony_crm_seed_tasks(int $count = 50, bool $append = true): int
+{
+    $count = max(0, $count);
+    if ($count === 0) {
+        return 0;
+    }
+
+    if (function_exists('set_time_limit')) {
+        set_time_limit(0);
+    }
+
+    $contact_ids = harmony_crm_seed_tasks_contact_ids();
+    if ($contact_ids === []) {
+        return 0;
+    }
+
+    $assignee_ids = harmony_crm_seed_tasks_assignee_ids();
+
+    $title_pool = [
+        'Appel de qualification (15 min)',
+        'Relancer après envoi du devis',
+        'Planifier une démo produit',
+        'Envoyer la proposition commerciale',
+        'Faire le point post-réunion',
+        'Relance e-mail — pas de réponse',
+        'Valider les conditions du contrat',
+        'Préparer le compte-rendu de rendez-vous',
+        'Collecter le besoin technique',
+        'Envoyer le contrat à signature',
+        'Vérifier la bonne réception des documents',
+        'Organiser un échange avec le décideur',
+        'Préparer la présentation QBR',
+        'Anticiper le renouvellement annuel',
+        'Mettre à jour le CRM après l’appel',
+        'Confirmer la date de mise en service',
+        'Transmettre le lien de paiement',
+        'Relancer sur le bon de commande en attente',
+        'Proposer un créneau de formation',
+        'Clôturer le dossier commercial',
+        'Envoyer les références clients',
+        'Préparer l’argumentaire face à la concurrence',
+        'Faire un suivi satisfaction J+7',
+        'Demander l’intro auprès du parrain',
+        'Synchroniser avec l’équipe support',
+        'Vérifier le NDA signé',
+        'Programmer la visite sur site',
+        'Relancer le contact inactif',
+        'Partager le planning de déploiement',
+        'Valider le périmètre du projet',
+    ];
+
+    $comment_pool = [
+        '',
+        '',
+        '',
+        'Priorité pour ce mois-ci.',
+        'Client sensible au délai de livraison.',
+        'À faire en matinée si possible.',
+        'Coordonner avec le support avant l’appel.',
+        'Prévoir 30 min de préparation.',
+    ];
+
+    /** @var array<string, list<array<string, mixed>>> $pending_by_contact */
+    $pending_by_contact = [];
+
+    $today = new DateTimeImmutable('today', wp_timezone());
+
+    for ($i = 0; $i < $count; $i++) {
+        $contact_id = $contact_ids[array_rand($contact_ids)];
+
+        $day_offset = wp_rand(-18, 75);
+        if (wp_rand(0, 9) === 0) {
+            $day_offset = 0;
+        }
+        $due = $today->modify(sprintf('%+d days', $day_offset));
+        if ((int) $due->format('N') === 7) {
+            $due = $due->modify('+1 day');
+        }
+        $due_ymd = $due->format('Y-m-d');
+
+        $done = false;
+        if ($day_offset < 0 && wp_rand(1, 100) <= 38) {
+            $done = true;
+        } elseif ($day_offset < -7 && wp_rand(1, 100) <= 55) {
+            $done = true;
+        }
+
+        $assignee_id = 0;
+        if ($assignee_ids !== [] && wp_rand(1, 100) <= 88) {
+            $assignee_id = $assignee_ids[array_rand($assignee_ids)];
+        }
+
+        $title = $title_pool[array_rand($title_pool)];
+        if ($count > count($title_pool)) {
+            $title .= ' #' . wp_rand(100, 999);
+        }
+
+        $task = harmony_crm_normalize_contact_task([
+            'id'          => harmony_crm_generate_task_id(),
+            'title'       => $title,
+            'due_date'    => $due_ymd,
+            'assignee_id' => $assignee_id,
+            'done'        => $done,
+            'comment'     => $comment_pool[array_rand($comment_pool)],
+        ]);
+
+        if ($task['title'] === '') {
+            continue;
+        }
+
+        $pending_by_contact[$contact_id] ??= [];
+        $pending_by_contact[$contact_id][] = $task;
+    }
+
+    $created = 0;
+    wp_suspend_cache_addition(true);
+
+    foreach ($pending_by_contact as $contact_id => $new_tasks) {
+        if ($new_tasks === []) {
+            continue;
+        }
+
+        $contact_id = (string) $contact_id;
+
+        if (harmony_crm_is_demo_contact_id($contact_id)) {
+            $existing = $append
+                ? harmony_crm_get_demo_contact_tasks_raw($contact_id)
+                : [];
+            harmony_crm_save_demo_contact_tasks($contact_id, array_merge($existing, $new_tasks));
+            $created += count($new_tasks);
+            continue;
+        }
+
+        $post_id = (int) $contact_id;
+        if ($post_id <= 0 || get_post_type($post_id) !== HARMONY_CRM_CONTACT_POST_TYPE) {
+            continue;
+        }
+
+        $existing = [];
+        if ($append) {
+            $stored = get_post_meta($post_id, '_harmony_tasks', true);
+            if (is_string($stored) && $stored !== '') {
+                $decoded = json_decode($stored, true);
+                $stored = is_array($decoded) ? $decoded : [];
+            }
+            if (is_array($stored)) {
+                foreach ($stored as $raw) {
+                    if (is_array($raw)) {
+                        $existing[] = harmony_crm_normalize_contact_task($raw);
+                    }
+                }
+            }
+        }
+
+        harmony_crm_save_contact_tasks($post_id, array_merge($existing, $new_tasks));
+        $created += count($new_tasks);
+    }
+
+    wp_suspend_cache_addition(false);
+
+    if ($created > 0) {
+        harmony_crm_bump_board_revision();
+    }
+
+    return $created;
+}
+
 add_action('wp_ajax_harmony_get_tasks_list', 'harmony_crm_ajax_get_tasks_list');
 add_action('wp_ajax_harmony_search_task_picker_contacts', 'harmony_crm_ajax_search_task_picker_contacts');
 add_action('wp_ajax_harmony_save_contact_task', 'harmony_crm_ajax_save_contact_task');
@@ -886,3 +1119,16 @@ function harmony_crm_bootstrap_tasks_page(): void
     update_option('harmony_crm_tasks_page_ready', 1, false);
 }
 add_action('init', 'harmony_crm_bootstrap_tasks_page', 20);
+
+if (defined('WP_CLI') && WP_CLI && class_exists('WP_CLI')) {
+    \WP_CLI::add_command('harmony seed-tasks', static function (array $args, array $assoc_args): void {
+        $count = isset($assoc_args['count']) ? (int) $assoc_args['count'] : 50;
+        $append = !array_key_exists('replace', $assoc_args);
+        $created = harmony_crm_seed_tasks($count, $append);
+        if ($created === 0) {
+            \WP_CLI::warning('Aucune tâche créée (aucun contact en base ?).');
+        } else {
+            \WP_CLI::success(sprintf('%d tâches créées.', $created));
+        }
+    });
+}

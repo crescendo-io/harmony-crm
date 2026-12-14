@@ -4,6 +4,7 @@ export default function agendaBoard(board) {
     }
 
     const calendarEl = board.querySelector('[data-agenda-calendar]');
+    const calendarView = board.querySelector('[data-agenda-calendar-view]');
     const rangeTitle = board.querySelector('[data-agenda-range-title]');
     const statusEl = board.querySelector('[data-agenda-status]');
     const summaryEl = board.querySelector('[data-agenda-summary]');
@@ -11,10 +12,10 @@ export default function agendaBoard(board) {
     const hideDoneCheckbox = board.querySelector('[data-agenda-hide-done]');
     const workWeekCheckbox = board.querySelector('[data-agenda-work-week]');
     const workWeekWrap = board.querySelector('[data-agenda-workweek-wrap]');
+    const userFilterSelect = board.querySelector('[data-agenda-user-filter]');
     const dayPanel = board.querySelector('[data-agenda-day-panel]');
     const dayPanelTitle = board.querySelector('[data-agenda-day-panel-title]');
     const dayPanelList = board.querySelector('[data-agenda-day-panel-list]');
-    const contactsUrl = (board.dataset.contactsUrl || '').replace(/\/$/, '');
     const todayYmd = board.dataset.today || '';
 
     const DAY_NAMES = ['lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.', 'dim.'];
@@ -32,6 +33,17 @@ export default function agendaBoard(board) {
     let tasksByDate = new Map();
     let periodTasks = [];
     let loadToken = 0;
+    let calendarLoading = false;
+    let assignableUsers = [];
+    let userFilterId = '';
+    let userFilterAllLabel = 'Tous les utilisateurs';
+    if (userFilterSelect instanceof HTMLSelectElement) {
+        const defaultOption = userFilterSelect.querySelector('option[value=""]');
+        const label = defaultOption?.textContent?.trim();
+        if (label) {
+            userFilterAllLabel = label;
+        }
+    }
 
     const crmRequest = async (action, params = {}) => {
         const body = new URLSearchParams({
@@ -182,17 +194,42 @@ export default function agendaBoard(board) {
         return div.innerHTML;
     }
 
-    function contactUrl(contactId) {
-        if (!contactId || contactsUrl === '') {
-            return '';
+    function findTaskByIds(contactId, taskId) {
+        return periodTasks.find(
+            (t) => String(t.id) === String(taskId)
+                && String(t.contact_id ?? '') === String(contactId ?? ''),
+        );
+    }
+
+    function openTaskModal(task) {
+        if (!task) {
+            return;
         }
-        const url = new URL(contactsUrl, window.location.origin);
-        url.searchParams.set('harmony_contact', String(contactId));
-        return url.toString();
+        const host = document.querySelector('[data-tasks-modal-host]');
+        if (!(host instanceof HTMLElement)) {
+            return;
+        }
+        host.dispatchEvent(new CustomEvent('harmony-open-task-modal', {
+            detail: { task },
+        }));
+    }
+
+    function taskOpenAttrs(task) {
+        const contactId = escapeHtml(String(task.contact_id ?? ''));
+        const taskId = escapeHtml(String(task.id ?? ''));
+        const title = escapeHtml(task.title || 'Tâche');
+        return `data-agenda-open-task data-contact-id="${contactId}" data-task-id="${taskId}" title="${title}"`;
     }
 
     function hideDoneTasks() {
         return hideDoneCheckbox instanceof HTMLInputElement && hideDoneCheckbox.checked;
+    }
+
+    function matchesUserFilter(task) {
+        if (userFilterId === '') {
+            return true;
+        }
+        return String(task.assignee_id ?? 0) === userFilterId;
     }
 
     function filterTasks(tasks) {
@@ -200,6 +237,7 @@ export default function agendaBoard(board) {
         if (hideDoneTasks()) {
             list = list.filter((task) => !task.done);
         }
+        list = list.filter((task) => matchesUserFilter(task));
         return list.sort((a, b) => {
             const aDone = a.done ? 1 : 0;
             const bDone = b.done ? 1 : 0;
@@ -238,9 +276,10 @@ export default function agendaBoard(board) {
             return;
         }
 
-        const open = periodTasks.filter((t) => !t.done).length;
-        const done = periodTasks.filter((t) => t.done).length;
-        const overdue = periodTasks.filter(
+        const visible = filterTasks(periodTasks);
+        const open = visible.filter((t) => !t.done).length;
+        const done = visible.filter((t) => t.done).length;
+        const overdue = visible.filter(
             (t) => !t.done && t.due_date && todayYmd && t.due_date < todayYmd,
         ).length;
 
@@ -271,8 +310,38 @@ export default function agendaBoard(board) {
     }
 
     function setLoading(loading) {
+        calendarLoading = loading;
         calendarEl?.classList.toggle('agenda-board__calendar--loading', loading);
     }
+
+    function syncUserFilterVisual() {
+        if (!(userFilterSelect instanceof HTMLSelectElement)) {
+            return;
+        }
+        userFilterSelect.classList.toggle(
+            'tasks-board__user-filter--placeholder',
+            userFilterSelect.value === '',
+        );
+    }
+
+    function syncUserFilterOptions() {
+        if (!(userFilterSelect instanceof HTMLSelectElement)) {
+            return;
+        }
+        const previous = userFilterSelect.value;
+        const options = [`<option value="">${escapeHtml(userFilterAllLabel)}</option>`];
+        assignableUsers.forEach((user) => {
+            const id = String(user.id ?? '0');
+            const name = user.name || '';
+            options.push(`<option value="${escapeHtml(id)}">${escapeHtml(name)}</option>`);
+        });
+        userFilterSelect.innerHTML = options.join('');
+        const hasPrevious = Array.from(userFilterSelect.options).some((opt) => opt.value === previous);
+        userFilterSelect.value = hasPrevious ? previous : '';
+        userFilterId = userFilterSelect.value;
+        syncUserFilterVisual();
+    }
+
 
     function renderTaskChip(task, { compact = false } = {}) {
         const title = escapeHtml(task.title || 'Tâche');
@@ -280,7 +349,6 @@ export default function agendaBoard(board) {
         const company = escapeHtml(task.contact_company || '');
         const stage = escapeHtml(task.contact_stage_label || task.contact_stage || '');
         const assignee = escapeHtml(task.assignee_name || '');
-        const href = contactUrl(task.contact_id);
         const done = Boolean(task.done);
         const overdue = !done && task.due_date && todayYmd && task.due_date < todayYmd;
 
@@ -314,11 +382,11 @@ export default function agendaBoard(board) {
             ${meta ? `<span class="agenda-board__task-meta">${meta}</span>` : ''}
         `;
 
-        if (href === '') {
-            return `<div class="${classes}">${inner}</div>`;
-        }
-
-        return `<a class="${classes}" href="${escapeHtml(href)}">${inner}</a>`;
+        return `
+            <button type="button" class="${classes}" ${taskOpenAttrs(task)}>
+                ${inner}
+            </button>
+        `;
     }
 
     function renderMonthEvent(task) {
@@ -326,7 +394,6 @@ export default function agendaBoard(board) {
         const title = escapeHtml(rawTitle);
         const contact = String(task.contact_name || '').trim();
         const company = String(task.contact_company || '').trim();
-        const href = contactUrl(task.contact_id);
         const done = Boolean(task.done);
         const overdue = !done && task.due_date && todayYmd && task.due_date < todayYmd;
 
@@ -347,11 +414,11 @@ export default function agendaBoard(board) {
 
         const inner = `<span class="agenda-board__month-event-title">${title}</span>`;
 
-        if (href === '') {
-            return `<div class="${classes}" title="${tooltip}">${inner}</div>`;
-        }
-
-        return `<a class="${classes}" href="${escapeHtml(href)}" title="${tooltip}">${inner}</a>`;
+        return `
+            <button type="button" class="${classes}" title="${tooltip}" ${taskOpenAttrs(task)}>
+                ${inner}
+            </button>
+        `;
     }
 
     function renderMonthDayHeader(ymd, taskCount) {
@@ -506,7 +573,7 @@ export default function agendaBoard(board) {
     }
 
     function renderCalendar() {
-        if (!(calendarEl instanceof HTMLElement)) {
+        if (!(calendarView instanceof HTMLElement)) {
             return;
         }
 
@@ -519,12 +586,12 @@ export default function agendaBoard(board) {
             workWeekWrap.hidden = viewMode !== 'week';
         }
 
-        const hasAny = periodTasks.length > 0;
         const gridHtml = viewMode === 'month' ? renderMonth(range) : renderWeek(range);
+        const showEmptyPeriod = !calendarLoading && periodTasks.length === 0;
 
-        calendarEl.innerHTML = hasAny
-            ? gridHtml
-            : `${gridHtml}${renderEmptyPeriod()}`;
+        calendarView.innerHTML = showEmptyPeriod
+            ? `${gridHtml}${renderEmptyPeriod()}`
+            : gridHtml;
 
         bindCalendarInteractions();
     }
@@ -543,7 +610,6 @@ export default function agendaBoard(board) {
             dayPanelList.innerHTML = '<li class="agenda-board__day-panel-empty">Aucune tâche ce jour-là.</li>';
         } else {
             dayPanelList.innerHTML = tasks.map((task) => {
-                const href = contactUrl(task.contact_id);
                 const chip = renderTaskChip(task);
                 return `<li class="agenda-board__day-panel-item">${chip}</li>`;
             }).join('');
@@ -562,7 +628,7 @@ export default function agendaBoard(board) {
     }
 
     function bindCalendarInteractions() {
-        calendarEl?.querySelectorAll('[data-agenda-show-day]').forEach((btn) => {
+        calendarView?.querySelectorAll('[data-agenda-show-day]').forEach((btn) => {
             btn.addEventListener('click', (event) => {
                 event.stopPropagation();
                 const ymd = btn.getAttribute('data-agenda-show-day');
@@ -572,7 +638,7 @@ export default function agendaBoard(board) {
             });
         });
 
-        calendarEl?.querySelectorAll('[data-agenda-jump-day]').forEach((btn) => {
+        calendarView?.querySelectorAll('[data-agenda-jump-day]').forEach((btn) => {
             btn.addEventListener('click', () => {
                 const ymd = btn.getAttribute('data-agenda-jump-day');
                 const date = ymd ? parseYmd(ymd) : null;
@@ -591,10 +657,12 @@ export default function agendaBoard(board) {
         });
     }
 
-    async function loadTasks() {
+    async function loadTasks({ quiet = false } = {}) {
         const range = computeRange();
         const token = ++loadToken;
-        setStatus('Chargement des tâches…');
+        if (!quiet) {
+            setStatus('Chargement des tâches…');
+        }
         setLoading(true);
 
         const mineOnly = mineOnlyCheckbox instanceof HTMLInputElement && mineOnlyCheckbox.checked;
@@ -611,6 +679,10 @@ export default function agendaBoard(board) {
             }
 
             periodTasks = Array.isArray(data.tasks) ? data.tasks : [];
+            if (Array.isArray(data.assignable_users)) {
+                assignableUsers = data.assignable_users;
+                syncUserFilterOptions();
+            }
             tasksByDate = groupTasksByDate(periodTasks);
             updateSummary();
             renderCalendar();
@@ -636,8 +708,10 @@ export default function agendaBoard(board) {
 
     function refresh() {
         closeDayPanel();
+        tasksByDate = new Map();
+        setLoading(true);
         renderCalendar();
-        loadTasks();
+        loadTasks({ quiet: true });
     }
 
     function rerenderFilters() {
@@ -667,9 +741,34 @@ export default function agendaBoard(board) {
 
     mineOnlyCheckbox?.addEventListener('change', () => loadTasks());
     hideDoneCheckbox?.addEventListener('change', () => rerenderFilters());
+    userFilterSelect?.addEventListener('change', () => {
+        userFilterId = userFilterSelect instanceof HTMLSelectElement ? userFilterSelect.value : '';
+        syncUserFilterVisual();
+        rerenderFilters();
+    });
     workWeekCheckbox?.addEventListener('change', () => refresh());
 
     board.querySelector('[data-agenda-day-panel-close]')?.addEventListener('click', closeDayPanel);
+
+    board.addEventListener('click', (event) => {
+        const opener = event.target instanceof Element
+            ? event.target.closest('[data-agenda-open-task]')
+            : null;
+        if (!(opener instanceof HTMLButtonElement)) {
+            return;
+        }
+        event.preventDefault();
+        const contactId = opener.dataset.contactId ?? '';
+        const taskId = opener.dataset.taskId ?? '';
+        const task = findTaskByIds(contactId, taskId);
+        if (task) {
+            openTaskModal(task);
+        }
+    });
+
+    document.addEventListener('harmony-tasks-updated', () => {
+        loadTasks();
+    });
 
     board.querySelectorAll('[data-agenda-view]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -687,5 +786,15 @@ export default function agendaBoard(board) {
         });
     });
 
-    refresh();
+    const startAgenda = () => {
+        refresh();
+    };
+
+    if (typeof window.requestAnimationFrame === 'function') {
+        window.requestAnimationFrame(() => {
+            window.requestAnimationFrame(startAgenda);
+        });
+    } else {
+        startAgenda();
+    }
 }

@@ -198,9 +198,12 @@ function harmony_crm_ajax_get_agenda_tasks(): void
     }
 
     wp_send_json_success([
-        'tasks' => harmony_crm_collect_agenda_tasks($mine_only, $range['from'], $range['to']),
-        'from'    => $range['from'],
-        'to'      => $range['to'],
+        'tasks'             => harmony_crm_collect_agenda_tasks($mine_only, $range['from'], $range['to']),
+        'assignable_users'  => function_exists('harmony_crm_get_assignable_users')
+            ? harmony_crm_get_assignable_users()
+            : [],
+        'from'              => $range['from'],
+        'to'                => $range['to'],
     ]);
 }
 add_action('wp_ajax_harmony_get_agenda_tasks', 'harmony_crm_ajax_get_agenda_tasks');

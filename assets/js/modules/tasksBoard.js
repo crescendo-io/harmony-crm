@@ -33,7 +33,6 @@ export default function tasksBoard(board) {
     const commentTextarea = commentModal?.querySelector('[data-tasks-comment-text]');
     const contactsUrl = (board.dataset.contactsUrl || '').replace(/\/$/, '');
     const todayYmd = board.dataset.today || '';
-
     let allTasks = [];
     let assignableUsers = [];
     let createTaskEl = null;
@@ -116,6 +115,10 @@ export default function tasksBoard(board) {
 
     const taskKey = (task) => `${task.contact_id}::${task.id}`;
 
+    const notifyTasksUpdated = () => {
+        document.dispatchEvent(new CustomEvent('harmony-tasks-updated'));
+    };
+
     const hideDone = () => hideDoneCheckbox instanceof HTMLInputElement && hideDoneCheckbox.checked;
 
     const contactUrl = (contactId) => {
@@ -192,13 +195,62 @@ export default function tasksBoard(board) {
         select.classList.toggle('crm-field__select--empty', select.value === '' || select.value === '0');
     };
 
+    const isTaskModalOverdue = (done, dueYmd) => (
+        !done && dueYmd !== '' && todayYmd !== '' && dueYmd < todayYmd
+    );
+
+    const setTaskModalDone = (done) => {
+        if (!(createTaskEl instanceof HTMLElement)) {
+            return;
+        }
+        const doneInput = createTaskEl.querySelector('[data-task-done]');
+        if (doneInput instanceof HTMLInputElement) {
+            doneInput.checked = done;
+        }
+        updateCreateTaskDoneState();
+    };
+
     const updateCreateTaskDoneState = () => {
         if (!(createTaskEl instanceof HTMLElement)) {
             return;
         }
         const doneInput = createTaskEl.querySelector('[data-task-done]');
+        const dueInput = createTaskEl.querySelector('[data-task-due]');
+        const statusHint = createTaskEl.querySelector('[data-task-status-hint]');
+        const openBtn = createTaskEl.querySelector('[data-task-status-set="0"]');
+        const doneBtn = createTaskEl.querySelector('[data-task-status-set="1"]');
+
         const isDone = doneInput instanceof HTMLInputElement && doneInput.checked;
+        const dueYmd = dueInput instanceof HTMLInputElement ? dueInput.value.trim() : '';
+        const overdue = isTaskModalOverdue(isDone, dueYmd);
+
         createTaskEl.classList.toggle('contact-task--done', isDone);
+
+        if (openBtn instanceof HTMLButtonElement) {
+            openBtn.classList.toggle('is-active', !isDone);
+            openBtn.classList.toggle('tasks-board__modal-status-btn--overdue', overdue);
+            openBtn.setAttribute('aria-pressed', (!isDone).toString());
+            if (!isDone && overdue) {
+                openBtn.textContent = 'En retard';
+            } else {
+                openBtn.textContent = 'À faire';
+            }
+        }
+
+        if (doneBtn instanceof HTMLButtonElement) {
+            doneBtn.classList.toggle('is-active', isDone);
+            doneBtn.setAttribute('aria-pressed', isDone.toString());
+        }
+
+        if (statusHint instanceof HTMLElement) {
+            if (overdue) {
+                statusHint.hidden = false;
+                statusHint.textContent = 'Échéance dépassée — la tâche reste ouverte tant que vous ne la marquez pas terminée.';
+            } else {
+                statusHint.hidden = true;
+                statusHint.textContent = '';
+            }
+        }
     };
 
     const formatPickerContactLabel = (contact) => {
@@ -422,11 +474,27 @@ export default function tasksBoard(board) {
             : '0';
         populateAssigneeSelect(assigneeSelect, defaultAssignee);
 
-        const doneInput = article.querySelector('[data-task-done]');
-        doneInput?.addEventListener('change', updateCreateTaskDoneState);
-
         createTaskHost.append(fragment);
         createTaskEl = createTaskHost.querySelector('[data-tasks-create-task]');
+
+        createTaskEl?.querySelectorAll('[data-task-status-set]').forEach((btn) => {
+            btn.addEventListener('click', (event) => {
+                event.preventDefault();
+                if (!(btn instanceof HTMLButtonElement)) {
+                    return;
+                }
+                setTaskModalDone(btn.dataset.taskStatusSet === '1');
+            });
+        });
+
+        const dueInput = createTaskEl?.querySelector('[data-task-due]');
+        dueInput?.addEventListener('change', updateCreateTaskDoneState);
+        dueInput?.addEventListener('input', updateCreateTaskDoneState);
+
+        const doneInput = createTaskEl?.querySelector('[data-task-done]');
+        if (doneInput instanceof HTMLInputElement) {
+            doneInput.checked = false;
+        }
         updateCreateTaskDoneState();
     };
 
@@ -639,6 +707,7 @@ export default function tasksBoard(board) {
 
             closeCreateModal();
             await loadTasks();
+            notifyTasksUpdated();
             setStatus('');
         } catch (error) {
             const fallback = taskModalMode === 'edit'
@@ -680,6 +749,7 @@ export default function tasksBoard(board) {
             });
             closeCreateModal();
             await loadTasks();
+            notifyTasksUpdated();
             setStatus('');
         } catch (error) {
             const message = error instanceof Error && error.message !== 'request_failed'
@@ -1285,6 +1355,14 @@ export default function tasksBoard(board) {
 
     createDeleteBtn?.addEventListener('click', () => {
         deleteTaskFromModal();
+    });
+
+    board.addEventListener('harmony-open-task-modal', (event) => {
+        const task = event instanceof CustomEvent ? event.detail?.task : null;
+        if (!task || typeof task !== 'object') {
+            return;
+        }
+        openEditModal(task);
     });
 
     if (createContactInput instanceof HTMLInputElement) {

@@ -35,6 +35,16 @@ $today = gmdate('Y-m-d');
                 role="group"
                 aria-label="<?php esc_attr_e('Filtres de l’agenda', 'default'); ?>"
             >
+                <div class="tasks-board__user-filter-field agenda-board__user-filter-field">
+                    <select
+                        class="tasks-board__user-filter"
+                        name="assignee_filter"
+                        aria-label="<?php esc_attr_e('Filtrer par utilisateur', 'default'); ?>"
+                        data-agenda-user-filter
+                    >
+                        <option value=""><?php esc_html_e('Tous les utilisateurs', 'default'); ?></option>
+                    </select>
+                </div>
                 <label class="agenda-board__filter">
                     <input type="checkbox" value="1" data-agenda-mine-only>
                     <span><?php esc_html_e('Mes tâches', 'default'); ?></span>
@@ -61,7 +71,11 @@ $today = gmdate('Y-m-d');
 
     <p class="agenda-board__status" data-agenda-status hidden role="status"></p>
 
-    <div class="agenda-board__calendar" data-agenda-calendar></div>
+    <div class="agenda-board__calendar" data-agenda-calendar>
+        <div class="agenda-board__calendar-view" data-agenda-calendar-view>
+            <div class="agenda-board__calendar-skeleton" aria-hidden="true"></div>
+        </div>
+    </div>
 
     <aside class="agenda-board__day-panel" data-agenda-day-panel hidden aria-labelledby="agenda-day-panel-title">
         <header class="agenda-board__day-panel-head">

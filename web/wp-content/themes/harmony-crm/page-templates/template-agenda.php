@@ -20,6 +20,26 @@ get_header('crm');
     </header>
 
     <?php get_template_part('template-parts/crm/agenda-board'); ?>
+
+    <?php
+    $contacts_url = harmony_crm_get_contacts_page_url();
+    $today = gmdate('Y-m-d');
+    ?>
+    <div
+        class="tasks-board tasks-board--modal-host"
+        data-module="tasksBoard"
+        data-tasks-modal-only
+        data-tasks-modal-host
+        hidden
+        aria-hidden="true"
+        data-contacts-url="<?php echo esc_url($contacts_url); ?>"
+        data-today="<?php echo esc_attr($today); ?>"
+    >
+        <?php
+        $modal_id_suffix = '-agenda';
+        get_template_part('template-parts/crm/tasks-task-modal');
+        ?>
+    </div>
 </main>
 
 <?php
