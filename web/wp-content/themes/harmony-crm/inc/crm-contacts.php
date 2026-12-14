@@ -6,7 +6,9 @@ const HARMONY_CRM_CONTACT_POST_TYPE = 'harmony_contact';
 const HARMONY_CRM_PIPELINE_OPTION = 'harmony_crm_pipeline_stages';
 const HARMONY_CRM_BOARD_REVISION_OPTION = 'harmony_crm_board_revision';
 const HARMONY_CRM_DEMO_STAGES_OPTION = 'harmony_crm_demo_stage_overrides';
-const HARMONY_CRM_SEED_CONTACT_COUNT = 100;
+const HARMONY_CRM_SEED_CONTACT_COUNT = 2000;
+const HARMONY_CRM_BOARD_COLUMN_PAGE_SIZE = 40;
+const HARMONY_CRM_BOARD_LAZY_SYNC_THRESHOLD = 150;
 
 /**
  * Colonnes par défaut du pipeline contacts.
@@ -138,21 +140,28 @@ function harmony_crm_is_demo_contact_id(string $contact_id): bool
 function harmony_crm_get_contacts_board_payload(): array
 {
     $stages = harmony_crm_get_contact_pipeline_stages();
-    $by_stage = harmony_crm_get_contacts_by_stage();
-    $contacts = [];
+    $stage_counts = harmony_crm_get_stage_contact_counts();
+    $total = array_sum($stage_counts);
+    $lazy_sync = $total >= HARMONY_CRM_BOARD_LAZY_SYNC_THRESHOLD;
 
-    foreach ($stages as $stage_slug => $_label) {
-        foreach ($by_stage[$stage_slug] ?? [] as $contact) {
-            $contacts[] = harmony_crm_format_contact_for_board($contact);
+    $payload = [
+        'revision'     => harmony_crm_get_board_revision(),
+        'stages'       => $stages,
+        'total'        => $total,
+        'stage_counts' => $stage_counts,
+        'lazy_sync'    => $lazy_sync,
+        'contacts'     => [],
+    ];
+
+    if (!$lazy_sync) {
+        foreach ($stages as $stage_slug => $_label) {
+            foreach (harmony_crm_query_contacts_for_stage($stage_slug, 0, 5000) as $contact) {
+                $payload['contacts'][] = harmony_crm_format_contact_for_board($contact);
+            }
         }
     }
 
-    return [
-        'revision' => harmony_crm_get_board_revision(),
-        'stages'   => $stages,
-        'contacts' => $contacts,
-        'total'    => count(harmony_crm_get_contacts()),
-    ];
+    return $payload;
 }
 
 /**
@@ -325,6 +334,156 @@ function harmony_crm_get_contacts_by_stage(): array
     }
 
     return $grouped;
+}
+
+/**
+ * Nombre de contacts par colonne (sans charger toutes les fiches).
+ *
+ * @return array<string, int>
+ */
+function harmony_crm_get_stage_contact_counts(): array
+{
+    $stages = harmony_crm_get_contact_pipeline_stages();
+    $counts = [];
+    foreach (array_keys($stages) as $stage) {
+        $counts[$stage] = 0;
+    }
+
+    if (harmony_crm_board_uses_demo_contacts()) {
+        foreach (harmony_crm_get_demo_contacts() as $contact) {
+            $stage = (string) ($contact['stage'] ?? harmony_crm_get_first_pipeline_stage_slug());
+            if (!isset($counts[$stage])) {
+                $stage = harmony_crm_get_first_pipeline_stage_slug();
+            }
+            if (isset($counts[$stage])) {
+                $counts[$stage]++;
+            }
+        }
+
+        return $counts;
+    }
+
+    $post_ids = get_posts([
+        'post_type'              => HARMONY_CRM_CONTACT_POST_TYPE,
+        'post_status'            => 'publish',
+        'posts_per_page'         => -1,
+        'fields'                 => 'ids',
+        'no_found_rows'          => true,
+        'update_post_meta_cache' => true,
+        'update_post_term_cache' => false,
+    ]);
+
+    foreach ($post_ids as $post_id) {
+        $stage = (string) get_post_meta((int) $post_id, '_harmony_stage', true);
+        if (!isset($counts[$stage])) {
+            $stage = harmony_crm_get_first_pipeline_stage_slug();
+        }
+        if (isset($counts[$stage])) {
+            $counts[$stage]++;
+        }
+    }
+
+    return $counts;
+}
+
+/**
+ * @return array<int, array<string, mixed>>
+ */
+function harmony_crm_query_contacts_for_stage(string $stage, int $offset = 0, int $limit = HARMONY_CRM_BOARD_COLUMN_PAGE_SIZE): array
+{
+    $stage = sanitize_key($stage);
+    $stages = harmony_crm_get_contact_pipeline_stages();
+    if ($stage === '' || !isset($stages[$stage])) {
+        return [];
+    }
+
+    $offset = max(0, $offset);
+    $limit = max(1, min(80, $limit));
+
+    if (harmony_crm_board_uses_demo_contacts()) {
+        $filtered = [];
+        foreach (harmony_crm_get_demo_contacts() as $contact) {
+            if (($contact['stage'] ?? '') === $stage) {
+                $filtered[] = $contact;
+            }
+        }
+
+        return array_slice($filtered, $offset, $limit);
+    }
+
+    $posts = get_posts([
+        'post_type'              => HARMONY_CRM_CONTACT_POST_TYPE,
+        'post_status'            => 'publish',
+        'posts_per_page'         => $limit,
+        'offset'                 => $offset,
+        'orderby'                => 'modified',
+        'order'                  => 'DESC',
+        'meta_query'             => [
+            [
+                'key'   => '_harmony_stage',
+                'value' => $stage,
+            ],
+        ],
+        'update_post_meta_cache' => true,
+        'update_post_term_cache' => false,
+    ]);
+
+    $contacts = [];
+    foreach ($posts as $post) {
+        $contacts[] = harmony_crm_map_post_to_contact($post, $stage);
+    }
+
+    return $contacts;
+}
+
+/**
+ * @param array<string, mixed> $contact
+ */
+function harmony_crm_render_board_contact_card(array $contact): void
+{
+    $board_contact = harmony_crm_format_contact_for_board($contact);
+    ?>
+    <li
+        class="contacts-board__card"
+        data-contact-id="<?php echo esc_attr($board_contact['id']); ?>"
+        data-stage="<?php echo esc_attr($board_contact['stage']); ?>"
+        tabindex="0"
+        role="button"
+        aria-label="<?php echo esc_attr(sprintf(__('Ouvrir la fiche de %s', 'default'), $board_contact['name'])); ?>"
+    >
+        <article class="contact-card">
+            <div class="contact-card__top">
+                <div class="contact-card__avatar" aria-hidden="true">
+                    <?php echo esc_html($board_contact['initials']); ?>
+                </div>
+                <div class="contact-card__meta">
+                    <div class="contact-card__name-row">
+                        <h3 class="contact-card__name"><?php echo esc_html($board_contact['name']); ?></h3>
+                        <span
+                            class="contact-card__priority"
+                            data-priority="<?php echo esc_attr($board_contact['priority']); ?>"
+                            title="<?php echo esc_attr(sprintf(__('Priorité : %s', 'default'), $board_contact['priority_label'])); ?>"
+                        ><?php echo esc_html($board_contact['priority_label']); ?></span>
+                    </div>
+                    <?php if ($board_contact['company'] !== '') : ?>
+                        <p class="contact-card__company"><?php echo esc_html($board_contact['company']); ?></p>
+                    <?php endif; ?>
+                </div>
+            </div>
+            <?php if ($board_contact['email'] !== '') : ?>
+                <p class="contact-card__email"><?php echo esc_html($board_contact['email']); ?></p>
+            <?php endif; ?>
+            <p class="contact-card__date">
+                <?php
+                printf(
+                    esc_html__('Mis à jour le %s', 'default'),
+                    esc_html($board_contact['date_display'])
+                );
+                ?>
+            </p>
+        </article>
+    </li>
+    <?php
 }
 
 /**
@@ -1069,8 +1228,41 @@ add_action('save_post_' . HARMONY_CRM_CONTACT_POST_TYPE, 'harmony_crm_save_conta
  * @param int  $count   Nombre de contacts à créer.
  * @param bool $replace Supprime les contacts existants avant insertion.
  */
+function harmony_crm_count_published_contacts(): int
+{
+    $query = new WP_Query([
+        'post_type'              => HARMONY_CRM_CONTACT_POST_TYPE,
+        'post_status'            => 'publish',
+        'posts_per_page'         => 1,
+        'fields'                 => 'ids',
+        'no_found_rows'          => false,
+        'update_post_meta_cache' => false,
+        'update_post_term_cache' => false,
+    ]);
+
+    return (int) $query->found_posts;
+}
+
+/**
+ * Crée des contacts jusqu’à atteindre l’objectif (sans supprimer l’existant).
+ */
+function harmony_crm_seed_contacts_until(int $target_count): int
+{
+    $target_count = max(0, $target_count);
+    $current = harmony_crm_count_published_contacts();
+    if ($current >= $target_count) {
+        return 0;
+    }
+
+    return harmony_crm_seed_contacts($target_count - $current, false);
+}
+
 function harmony_crm_seed_contacts(int $count = HARMONY_CRM_SEED_CONTACT_COUNT, bool $replace = false): int
 {
+    if (function_exists('set_time_limit')) {
+        set_time_limit(0);
+    }
+
     if ($replace) {
         $existing = get_posts([
             'post_type'      => HARMONY_CRM_CONTACT_POST_TYPE,
@@ -1205,6 +1397,44 @@ function harmony_crm_ajax_get_contacts_board(): void
     wp_send_json_success($payload);
 }
 add_action('wp_ajax_harmony_get_contacts_board', 'harmony_crm_ajax_get_contacts_board');
+
+/**
+ * Endpoint AJAX : page de contacts d’une colonne (lazy load).
+ */
+function harmony_crm_ajax_get_contacts_column_chunk(): void
+{
+    harmony_crm_assert_pipeline_ajax_request();
+
+    $stage = isset($_POST['stage']) ? sanitize_key(wp_unslash((string) $_POST['stage'])) : '';
+    $offset = isset($_POST['offset']) ? max(0, (int) $_POST['offset']) : 0;
+    $limit = isset($_POST['limit']) ? (int) $_POST['limit'] : HARMONY_CRM_BOARD_COLUMN_PAGE_SIZE;
+    $stages = harmony_crm_get_contact_pipeline_stages();
+
+    if ($stage === '' || !isset($stages[$stage])) {
+        wp_send_json_error(['message' => __('Colonne invalide.', 'default')], 400);
+    }
+
+    $limit = max(1, min(80, $limit));
+    $rows = harmony_crm_query_contacts_for_stage($stage, $offset, $limit);
+    $contacts = [];
+    foreach ($rows as $row) {
+        $contacts[] = harmony_crm_format_contact_for_board($row);
+    }
+
+    $stage_counts = harmony_crm_get_stage_contact_counts();
+    $stage_total = (int) ($stage_counts[$stage] ?? 0);
+    $next_offset = $offset + count($contacts);
+
+    harmony_crm_send_contacts_board_success([
+        'stage'       => $stage,
+        'offset'      => $offset,
+        'next_offset' => $next_offset,
+        'stage_total' => $stage_total,
+        'has_more'    => $next_offset < $stage_total,
+        'contacts'    => $contacts,
+    ]);
+}
+add_action('wp_ajax_harmony_get_contacts_column_chunk', 'harmony_crm_ajax_get_contacts_column_chunk');
 
 /**
  * Endpoint AJAX : fiche contact (modale).

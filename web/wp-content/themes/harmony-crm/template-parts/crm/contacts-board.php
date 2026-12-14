@@ -3,8 +3,10 @@
 declare(strict_types=1);
 
 $stages = harmony_crm_get_contact_pipeline_stages();
-$contacts_by_stage = harmony_crm_get_contacts_by_stage();
-$total_contacts = count(harmony_crm_get_contacts());
+$stage_counts = harmony_crm_get_stage_contact_counts();
+$total_contacts = array_sum($stage_counts);
+$board_column_page_size = HARMONY_CRM_BOARD_COLUMN_PAGE_SIZE;
+$board_lazy_sync = $total_contacts >= HARMONY_CRM_BOARD_LAZY_SYNC_THRESHOLD;
 $board_revision = harmony_crm_get_board_revision();
 $custom_field_defs = harmony_crm_get_contact_custom_field_defs();
 $board_uses_demo_contacts = harmony_crm_board_uses_demo_contacts();
@@ -84,6 +86,9 @@ $render_contact_custom_fields_group = static function (string $tab, string $modi
     data-custom-fields-admin="<?php echo $can_manage_custom_fields ? '1' : '0'; ?>"
     data-custom-field-tab-labels="<?php echo esc_attr(wp_json_encode($custom_field_tabs)); ?>"
     data-custom-field-type-labels="<?php echo esc_attr(wp_json_encode($custom_field_types)); ?>"
+    data-column-page-size="<?php echo esc_attr((string) $board_column_page_size); ?>"
+    data-lazy-sync="<?php echo $board_lazy_sync ? '1' : '0'; ?>"
+    data-lazy-loading-label="<?php esc_attr_e('Chargement…', 'default'); ?>"
     role="region"
     aria-label="<?php esc_attr_e('Pipeline des contacts', 'default'); ?>"
 >
@@ -91,7 +96,7 @@ $render_contact_custom_fields_group = static function (string $tab, string $modi
         <div class="contacts-board__h-scroll contacts-board__h-scroll--head">
             <div class="contacts-board__track contacts-board__track--headers">
                 <?php foreach ($stages as $stage_slug => $stage_label) : ?>
-                    <?php $column_contacts = $contacts_by_stage[$stage_slug] ?? []; ?>
+                    <?php $column_total = (int) ($stage_counts[$stage_slug] ?? 0); ?>
                     <div class="contacts-board__column-header" data-stage="<?php echo esc_attr($stage_slug); ?>">
                         <label class="contacts-board__column-title-wrap">
                             <span class="screen-reader-text"><?php esc_html_e('Nom de la colonne', 'default'); ?></span>
@@ -109,7 +114,7 @@ $render_contact_custom_fields_group = static function (string $tab, string $modi
                                 class="contacts-board__column-badge"
                                 data-column-badge
                                 data-stage="<?php echo esc_attr($stage_slug); ?>"
-                            ><?php echo esc_html((string) count($column_contacts)); ?></span>
+                            ><?php echo esc_html((string) $column_total); ?></span>
                             <button
                                 type="button"
                                 class="contacts-board__column-delete crm-tooltip"
@@ -129,61 +134,32 @@ $render_contact_custom_fields_group = static function (string $tab, string $modi
     <div class="contacts-board__h-scroll contacts-board__h-scroll--body">
         <div class="contacts-board__track contacts-board__track--body">
             <?php foreach ($stages as $stage_slug => $stage_label) : ?>
-                <?php $column_contacts = $contacts_by_stage[$stage_slug] ?? []; ?>
+                <?php
+                $column_total = (int) ($stage_counts[$stage_slug] ?? 0);
+                $column_contacts = harmony_crm_query_contacts_for_stage($stage_slug, 0, $board_column_page_size);
+                $column_offset = count($column_contacts);
+                ?>
                 <section
                     class="contacts-board__column"
                     data-stage="<?php echo esc_attr($stage_slug); ?>"
                     aria-labelledby="pipeline-<?php echo esc_attr($stage_slug); ?>"
                 >
-                    <ul class="contacts-board__cards" data-stage="<?php echo esc_attr($stage_slug); ?>">
+                    <ul
+                        class="contacts-board__cards"
+                        data-stage="<?php echo esc_attr($stage_slug); ?>"
+                        data-lazy-offset="<?php echo esc_attr((string) $column_offset); ?>"
+                        data-lazy-total="<?php echo esc_attr((string) $column_total); ?>"
+                        data-lazy-loading="0"
+                    >
                         <?php if ($column_contacts === []) : ?>
                             <li class="contacts-board__empty"><?php esc_html_e('Aucun contact', 'default'); ?></li>
                         <?php else : ?>
-                            <?php foreach ($column_contacts as $contact) :
-                                $board_contact = harmony_crm_format_contact_for_board($contact);
-                                ?>
-                                <li
-                                    class="contacts-board__card"
-                                    data-contact-id="<?php echo esc_attr($board_contact['id']); ?>"
-                                    data-stage="<?php echo esc_attr($board_contact['stage']); ?>"
-                                    tabindex="0"
-                                    role="button"
-                                    aria-label="<?php echo esc_attr(sprintf(__('Ouvrir la fiche de %s', 'default'), $board_contact['name'])); ?>"
-                                >
-                                    <article class="contact-card">
-                                        <div class="contact-card__top">
-                                            <div class="contact-card__avatar" aria-hidden="true">
-                                                <?php echo esc_html($board_contact['initials']); ?>
-                                            </div>
-                                            <div class="contact-card__meta">
-                                                <div class="contact-card__name-row">
-                                                    <h3 class="contact-card__name"><?php echo esc_html($board_contact['name']); ?></h3>
-                                                    <span
-                                                        class="contact-card__priority"
-                                                        data-priority="<?php echo esc_attr($board_contact['priority']); ?>"
-                                                        title="<?php echo esc_attr(sprintf(__('Priorité : %s', 'default'), $board_contact['priority_label'])); ?>"
-                                                    ><?php echo esc_html($board_contact['priority_label']); ?></span>
-                                                </div>
-                                                <?php if ($board_contact['company'] !== '') : ?>
-                                                    <p class="contact-card__company"><?php echo esc_html($board_contact['company']); ?></p>
-                                                <?php endif; ?>
-                                            </div>
-                                        </div>
-                                        <?php if ($board_contact['email'] !== '') : ?>
-                                            <p class="contact-card__email"><?php echo esc_html($board_contact['email']); ?></p>
-                                        <?php endif; ?>
-                                        <p class="contact-card__date">
-                                            <?php
-                                            printf(
-                                                /* translators: %s: date */
-                                                esc_html__('Mis à jour le %s', 'default'),
-                                                esc_html($board_contact['date_display'])
-                                            );
-                                            ?>
-                                        </p>
-                                    </article>
-                                </li>
+                            <?php foreach ($column_contacts as $contact) : ?>
+                                <?php harmony_crm_render_board_contact_card($contact); ?>
                             <?php endforeach; ?>
+                        <?php endif; ?>
+                        <?php if ($column_offset < $column_total) : ?>
+                            <li class="contacts-board__lazy-sentinel" data-column-lazy-sentinel hidden aria-hidden="true"></li>
                         <?php endif; ?>
                     </ul>
                 </section>
