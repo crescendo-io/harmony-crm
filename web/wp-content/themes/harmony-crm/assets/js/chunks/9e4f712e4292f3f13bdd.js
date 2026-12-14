@@ -1,0 +1,1 @@
+"use strict";(Array.isArray(self.webpackChunkwordpress_starter_kit)?self.webpackChunkwordpress_starter_kit:self.webpackChunkwordpress_starter_kit=[]).push([[285],{285:function(r,s,e){e.r(s),s.default=r=>{},e.dn(s.default)}}]);

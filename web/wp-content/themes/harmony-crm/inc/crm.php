@@ -1,0 +1,104 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Entrées de navigation de l’application CRM.
+ *
+ * @return array<int, array{slug: string, label: string, icon: string}>
+ */
+function harmony_crm_get_app_nav_items(): array
+{
+    return [
+        [
+            'slug'  => 'dashboard',
+            'label' => __('Tableau de bord', 'default'),
+            'icon'  => 'dashboard',
+        ],
+        [
+            'slug'  => 'dossiers',
+            'label' => __('Dossiers', 'default'),
+            'icon'  => 'folder',
+        ],
+        [
+            'slug'  => 'contacts',
+            'label' => __('Contacts', 'default'),
+            'icon'  => 'contacts',
+        ],
+        [
+            'slug'  => 'agenda',
+            'label' => __('Agenda', 'default'),
+            'icon'  => 'calendar',
+        ],
+        [
+            'slug'  => 'rapports',
+            'label' => __('Rapports', 'default'),
+            'icon'  => 'reports',
+        ],
+    ];
+}
+
+/**
+ * URL d’une entrée de navigation.
+ */
+function harmony_crm_get_app_nav_url(string $slug): string
+{
+    if ($slug === 'dashboard') {
+        $url = harmony_crm_get_dashboard_page_url();
+        return $url !== admin_url() ? $url : home_url('/dashboard/');
+    }
+
+    $page = get_page_by_path($slug);
+    if ($page instanceof WP_Post && $page->post_status === 'publish') {
+        return (string) get_permalink($page);
+    }
+
+    return home_url('/' . $slug . '/');
+}
+
+/**
+ * Indique si une entrée de navigation est active.
+ */
+function harmony_crm_is_app_nav_active(string $slug): bool
+{
+    if ($slug === 'dashboard') {
+        return is_page_template(HARMONY_CRM_TEMPLATE_DASHBOARD) || is_page('dashboard');
+    }
+
+    if ($slug === 'contacts') {
+        return is_page_template('page-templates/template-contacts.php') || is_page('contacts');
+    }
+
+    return is_page($slug);
+}
+
+/**
+ * Initiales affichées dans l’avatar utilisateur.
+ */
+function harmony_crm_get_user_initials(?WP_User $user = null): string
+{
+    if ($user === null) {
+        $user = wp_get_current_user();
+    }
+
+    $source = trim($user->first_name . ' ' . $user->last_name);
+    if ($source === '') {
+        $source = (string) $user->display_name;
+    }
+    if ($source === '') {
+        $source = (string) $user->user_login;
+    }
+
+    $parts = preg_split('/\s+/', $source) ?: [];
+    $initials = '';
+
+    foreach (array_slice($parts, 0, 2) as $part) {
+        $initials .= mb_strtoupper(mb_substr($part, 0, 1));
+    }
+
+    if ($initials === '') {
+        $initials = mb_strtoupper(mb_substr($source, 0, 2));
+    }
+
+    return $initials;
+}

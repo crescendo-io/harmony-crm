@@ -1,0 +1,27 @@
+<?php
+
+declare(strict_types=1);
+
+$icon = $args['icon'] ?? '';
+
+$paths = [
+    'dashboard' => 'M4 5h7v7H4V5Zm9 0h7v4h-7V5ZM14 11h7v8h-7v-8ZM4 14h7v5H4v-5Z',
+    'folder'    => 'M5 8h4l1.5 2H19a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z',
+    'contacts'  => 'M16 11a4 4 0 1 0-8 0 4 4 0 0 0 8 0ZM5 20v-.8c0-2.8 3.1-4.7 7-4.7s7 1.9 7 4.7V20H5Z',
+    'calendar'  => 'M8 3v3M16 3v3M5 9h14M6 6h12a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Z',
+    'reports'   => 'M6 19V11M12 19V5M18 19v-8',
+];
+
+if (!isset($paths[$icon])) {
+    return;
+}
+?>
+<svg class="crm-sidebar__icon" width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <path
+        d="<?php echo esc_attr($paths[$icon]); ?>"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+    />
+</svg>
