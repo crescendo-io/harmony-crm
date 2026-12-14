@@ -6,6 +6,7 @@ export default function contactsBoard(board) {
     let draggedCard = null;
     let sourceList = null;
     let pointerOnCard = false;
+    let blockCardClick = false;
 
     const clearDragoverStates = () => {
         board.querySelectorAll('.contacts-board__cards--dragover').forEach((el) => {
@@ -276,17 +277,34 @@ export default function contactsBoard(board) {
         }
     };
 
+    const appendCrmRequestField = (body, key, value) => {
+        if (value instanceof File) {
+            body.append(key, value);
+            return;
+        }
+        if (
+            key === 'custom_fields'
+            && value !== null
+            && typeof value === 'object'
+            && !Array.isArray(value)
+        ) {
+            body.append('custom_fields', JSON.stringify(value));
+            return;
+        }
+        body.append(key, value === undefined || value === null ? '' : String(value));
+    };
+
     const crmRequest = async (action, params = {}) => {
-        const body = new URLSearchParams({
-            action,
-            nonce: ParamsData.harmony_contact_nonce,
-            ...params,
+        const body = new FormData();
+        body.append('action', action);
+        body.append('nonce', ParamsData.harmony_contact_nonce);
+        Object.entries(params).forEach(([key, value]) => {
+            appendCrmRequestField(body, key, value);
         });
 
         const response = await fetch(ParamsData.wp_ajax_url, {
             method: 'POST',
             credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
             body,
         });
 
@@ -322,6 +340,7 @@ export default function contactsBoard(board) {
         card.setAttribute('draggable', 'true');
 
         card.addEventListener('dragstart', (event) => {
+            blockCardClick = true;
             draggedCard = card;
             sourceList = card.closest('.contacts-board__cards');
             card.classList.add('contacts-board__card--dragging');
@@ -334,6 +353,9 @@ export default function contactsBoard(board) {
             draggedCard = null;
             sourceList = null;
             releasePageAfterDrag();
+            window.setTimeout(() => {
+                blockCardClick = false;
+            }, 200);
         });
     };
 
@@ -489,24 +511,152 @@ export default function contactsBoard(board) {
     const deleteModal = board.nextElementSibling?.matches('[data-pipeline-delete-modal]')
         ? board.nextElementSibling
         : document.querySelector('[data-pipeline-delete-modal]');
+    const contactDetailModal = document.querySelector('[data-contact-detail-modal]');
+    const contactForm = contactDetailModal?.querySelector('[data-contact-detail-form]');
+    const contactStageSelect = contactDetailModal?.querySelector('[data-contact-detail-stage]');
+    const contactDemoNotice = contactDetailModal?.querySelector('[data-contact-demo-notice]');
+    const contactFeedback = contactDetailModal?.querySelector('[data-contact-detail-feedback]');
+    const contactSaveBtn = contactDetailModal?.querySelector('[data-contact-detail-save]');
+    const contactHiddenId = contactDetailModal?.querySelector('[data-contact-detail-id]');
+    const contactTabsRoot = contactDetailModal?.querySelector('[data-contact-tabs]');
+    const contactHeroName = contactDetailModal?.querySelector('[data-contact-hero-name]');
+    const contactHeroAvatar = contactDetailModal?.querySelector('[data-contact-detail-avatar]');
+    const contactHeroJob = contactDetailModal?.querySelector('[data-contact-hero-job]');
+    const contactHeroCompany = contactDetailModal?.querySelector('[data-contact-hero-company]');
+    const contactHeroRoleSep = contactDetailModal?.querySelector('[data-contact-hero-role-sep]');
+    const contactHeroStage = contactDetailModal?.querySelector('[data-contact-hero-stage]');
+    const contactHeroPriority = contactDetailModal?.querySelector('[data-contact-hero-priority]');
+    const contactHeroUpdated = contactDetailModal?.querySelector('[data-contact-detail-updated]');
+    const contactHeroEmailLink = contactDetailModal?.querySelector('[data-contact-hero-email-link]');
+    const contactHeroPhoneLink = contactDetailModal?.querySelector('[data-contact-hero-phone-link]');
+    const contactHeroMobileLink = contactDetailModal?.querySelector('[data-contact-hero-mobile-link]');
+    const contactProfileFieldNames = [
+        'job_title',
+        'mobile',
+        'linkedin',
+        'website',
+        'address_line',
+        'postal_code',
+        'city',
+        'country',
+        'industry',
+        'source',
+        'priority',
+        'deal_value',
+    ];
+    const contactTasksList = contactDetailModal?.querySelector('[data-contact-tasks-list]');
+    const contactTasksEmpty = contactDetailModal?.querySelector('[data-contact-tasks-empty]');
+    const contactTaskAdd = contactDetailModal?.querySelector('[data-contact-task-add]');
+    const contactTaskTemplate = contactDetailModal?.querySelector('[data-contact-task-template]');
+    let cachedAssignableUsers = [];
     const modalText = deleteModal?.querySelector('[data-modal-text]');
     const modalConfirm = deleteModal?.querySelector('[data-modal-confirm]');
     let pendingDeleteStage = null;
     let lastModalFocus = null;
+    let lastContactModalFocus = null;
+    let contactLoadToken = 0;
+    let contactFeedbackTimer = null;
+
+    const customFieldDeleteModal = document.querySelector('[data-contact-custom-field-delete-modal]');
+    const customFieldsManageModal = document.querySelector('[data-contact-custom-fields-manage-modal]');
+    const customFieldsManageOpen = document.querySelector('[data-contact-custom-fields-manage-open]');
+    const canManageCustomFields = board.dataset.customFieldsAdmin === '1';
+    let pendingCustomFieldDeleteId = null;
+    let selectedCustomFieldManageId = null;
+    let customFieldsManageFeedbackTimer = null;
+
+    let customFieldTabLabels = {};
+    let customFieldTypeLabels = {};
+    try {
+        customFieldTabLabels = JSON.parse(board.dataset.customFieldTabLabels || '{}');
+        customFieldTypeLabels = JSON.parse(board.dataset.customFieldTypeLabels || '{}');
+    } catch {
+        customFieldTabLabels = {};
+        customFieldTypeLabels = {};
+    }
+
+    const CRM_MODAL_TRANSITION_MS = 300;
+
+    const crmModalMotionReduced = () => (
+        typeof window.matchMedia === 'function'
+        && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    );
+
+    const openCrmModal = (modalEl, { onOpened } = {}) => {
+        if (!(modalEl instanceof HTMLElement)) {
+            return;
+        }
+
+        modalEl.hidden = false;
+        modalEl.classList.remove('crm-modal--closing');
+
+        if (crmModalMotionReduced()) {
+            modalEl.classList.add('crm-modal--open');
+            syncModalBodyLock();
+            onOpened?.();
+            return;
+        }
+
+        modalEl.classList.remove('crm-modal--open');
+        requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+                modalEl.classList.add('crm-modal--open');
+                syncModalBodyLock();
+                onOpened?.();
+            });
+        });
+    };
+
+    const closeCrmModal = (modalEl, { onClosed } = {}) => {
+        if (!(modalEl instanceof HTMLElement)) {
+            onClosed?.();
+            return;
+        }
+        if (modalEl.hidden) {
+            onClosed?.();
+            return;
+        }
+
+        const finish = () => {
+            modalEl.hidden = true;
+            modalEl.classList.remove('crm-modal--open', 'crm-modal--closing');
+            syncModalBodyLock();
+            onClosed?.();
+        };
+
+        if (crmModalMotionReduced() || !modalEl.classList.contains('crm-modal--open')) {
+            finish();
+            return;
+        }
+
+        modalEl.classList.remove('crm-modal--open');
+        modalEl.classList.add('crm-modal--closing');
+        window.setTimeout(finish, CRM_MODAL_TRANSITION_MS);
+    };
+
+    const syncModalBodyLock = () => {
+        const open = (deleteModal instanceof HTMLElement && !deleteModal.hidden)
+            || (contactDetailModal instanceof HTMLElement && !contactDetailModal.hidden)
+            || (customFieldDeleteModal instanceof HTMLElement && !customFieldDeleteModal.hidden)
+            || (customFieldsManageModal instanceof HTMLElement && !customFieldsManageModal.hidden);
+        document.body.classList.toggle('crm-modal-open', open);
+    };
 
     const closeDeleteModal = () => {
         if (!(deleteModal instanceof HTMLElement)) {
             return;
         }
-        deleteModal.hidden = true;
-        document.body.classList.remove('crm-modal-open');
-        pendingDeleteStage = null;
-        if (modalConfirm instanceof HTMLButtonElement) {
-            modalConfirm.disabled = true;
-        }
-        if (lastModalFocus instanceof HTMLElement) {
-            lastModalFocus.focus();
-        }
+        closeCrmModal(deleteModal, {
+            onClosed: () => {
+                pendingDeleteStage = null;
+                if (modalConfirm instanceof HTMLButtonElement) {
+                    modalConfirm.disabled = true;
+                }
+                if (lastModalFocus instanceof HTMLElement) {
+                    lastModalFocus.focus();
+                }
+            },
+        });
     };
 
     const openDeleteModal = (stage, trigger) => {
@@ -530,9 +680,723 @@ export default function contactsBoard(board) {
             modalConfirm.disabled = count > 0;
         }
 
-        deleteModal.hidden = false;
-        document.body.classList.add('crm-modal-open');
-        deleteModal.querySelector('.crm-modal__btn--ghost')?.focus();
+        openCrmModal(deleteModal, {
+            onOpened: () => deleteModal.querySelector('.crm-modal__btn--ghost')?.focus(),
+        });
+    };
+
+    const CONTACT_FEEDBACK_ANIM_MS = 280;
+
+    const resetFeedbackElement = (feedbackEl) => {
+        feedbackEl.hidden = true;
+        feedbackEl.textContent = '';
+        feedbackEl.classList.remove(
+            'contact-detail-modal__feedback--success',
+            'contact-detail-modal__feedback--enter',
+            'contact-detail-modal__feedback--exit',
+        );
+    };
+
+    const hideFeedbackElement = (feedbackEl, { animateSuccess = false } = {}) => {
+        if (!(feedbackEl instanceof HTMLElement) || feedbackEl.hidden) {
+            return;
+        }
+
+        const isSuccess = feedbackEl.classList.contains('contact-detail-modal__feedback--success');
+        if (!animateSuccess || !isSuccess || crmModalMotionReduced()) {
+            resetFeedbackElement(feedbackEl);
+            return;
+        }
+
+        feedbackEl.classList.remove('contact-detail-modal__feedback--enter');
+        feedbackEl.classList.add('contact-detail-modal__feedback--exit');
+        window.setTimeout(() => resetFeedbackElement(feedbackEl), CONTACT_FEEDBACK_ANIM_MS);
+    };
+
+    const showFeedbackElement = (feedbackEl, message, variant) => {
+        feedbackEl.classList.remove('contact-detail-modal__feedback--exit');
+        feedbackEl.hidden = false;
+        feedbackEl.textContent = message;
+        feedbackEl.classList.toggle('contact-detail-modal__feedback--success', variant === 'success');
+
+        if (variant === 'success' && !crmModalMotionReduced()) {
+            feedbackEl.classList.remove('contact-detail-modal__feedback--enter');
+            requestAnimationFrame(() => {
+                requestAnimationFrame(() => {
+                    feedbackEl.classList.add('contact-detail-modal__feedback--enter');
+                });
+            });
+        } else {
+            feedbackEl.classList.remove('contact-detail-modal__feedback--enter');
+        }
+    };
+
+    const setContactFeedback = (message = '', variant = 'error') => {
+        if (contactFeedbackTimer !== null) {
+            window.clearTimeout(contactFeedbackTimer);
+            contactFeedbackTimer = null;
+        }
+
+        if (!(contactFeedback instanceof HTMLElement)) {
+            return;
+        }
+        if (!message) {
+            hideFeedbackElement(contactFeedback, { animateSuccess: true });
+            return;
+        }
+
+        showFeedbackElement(contactFeedback, message, variant);
+
+        if (variant === 'success') {
+            contactFeedbackTimer = window.setTimeout(() => {
+                contactFeedbackTimer = null;
+                hideFeedbackElement(contactFeedback, { animateSuccess: true });
+            }, 3000);
+        }
+    };
+
+    const getActiveContactTab = () => {
+        const active = contactDetailModal?.querySelector('[data-contact-tab].contact-tabs__tab--active');
+        return active instanceof HTMLButtonElement
+            ? (active.dataset.contactTab || 'overview')
+            : 'overview';
+    };
+
+    const populateStageSelect = (stages, currentStage) => {
+        if (!(contactStageSelect instanceof HTMLSelectElement)) {
+            return;
+        }
+        contactStageSelect.replaceChildren();
+        Object.entries(stages || {}).forEach(([slug, label]) => {
+            const option = document.createElement('option');
+            option.value = slug;
+            option.textContent = label;
+            contactStageSelect.append(option);
+        });
+        contactStageSelect.value = currentStage || contactStageSelect.options[0]?.value || '';
+    };
+
+    const displayOrDash = (value) => {
+        const text = String(value || '').trim();
+        return text !== '' ? text : '—';
+    };
+
+    const contactInitialsFromName = (name) => {
+        const parts = String(name || '').trim().split(/\s+/).filter(Boolean).slice(0, 2);
+        const initials = parts.map((part) => part.charAt(0).toUpperCase()).join('');
+        return initials || '?';
+    };
+
+    const formatOverviewDate = (isoDate) => {
+        const raw = String(isoDate || '').trim();
+        if (raw === '') {
+            return '';
+        }
+        const parts = raw.split('-');
+        if (parts.length === 3) {
+            return `${parts[2]}/${parts[1]}/${parts[0]}`;
+        }
+        return raw;
+    };
+
+    const buildAddressDisplay = () => {
+        if (!(contactForm instanceof HTMLFormElement)) {
+            return '';
+        }
+        const line = contactForm.querySelector('[name="address_line"]');
+        const postal = contactForm.querySelector('[name="postal_code"]');
+        const city = contactForm.querySelector('[name="city"]');
+        const country = contactForm.querySelector('[name="country"]');
+        const parts = [];
+        if (line instanceof HTMLInputElement && line.value.trim()) {
+            parts.push(line.value.trim());
+        }
+        const cityLine = [
+            postal instanceof HTMLInputElement ? postal.value.trim() : '',
+            city instanceof HTMLInputElement ? city.value.trim() : '',
+        ].filter(Boolean).join(' ');
+        if (cityLine) {
+            parts.push(cityLine);
+        }
+        if (country instanceof HTMLInputElement && country.value.trim()) {
+            parts.push(country.value.trim());
+        }
+        return parts.join(', ');
+    };
+
+    const truncateNotesPreview = (notes) => {
+        const text = String(notes || '').trim();
+        if (text === '') {
+            return '—';
+        }
+        return text.length > 280 ? `${text.slice(0, 277)}…` : text;
+    };
+
+    const setLinkVisible = (link, href, visible) => {
+        if (!(link instanceof HTMLAnchorElement)) {
+            return;
+        }
+        if (!visible) {
+            link.hidden = true;
+            link.removeAttribute('href');
+            return;
+        }
+        link.hidden = false;
+        link.href = href;
+    };
+
+    const activateContactTab = (tabId) => {
+        if (!contactDetailModal) {
+            return;
+        }
+        const safeId = String(tabId || 'overview');
+        contactDetailModal.querySelectorAll('[data-contact-tab]').forEach((btn) => {
+            if (!(btn instanceof HTMLButtonElement)) {
+                return;
+            }
+            const active = btn.dataset.contactTab === safeId;
+            btn.classList.toggle('contact-tabs__tab--active', active);
+            btn.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+        contactDetailModal.querySelectorAll('[data-contact-tab-panel]').forEach((panel) => {
+            if (!(panel instanceof HTMLElement)) {
+                return;
+            }
+            panel.hidden = panel.dataset.contactTabPanel !== safeId;
+        });
+    };
+
+    const syncHeroAvatarTint = (contact) => {
+        if (!(contactHeroAvatar instanceof HTMLElement)) {
+            return;
+        }
+
+        const card = findContactCard(contact.id);
+        const column = card instanceof HTMLElement ? card.closest('.contacts-board__column') : null;
+        if (column instanceof HTMLElement) {
+            const styles = getComputedStyle(column);
+            const bg = styles.getPropertyValue('--column-tint-avatar-bg').trim();
+            const fg = styles.getPropertyValue('--column-tint-avatar-fg').trim();
+            if (bg) {
+                contactHeroAvatar.style.setProperty('--contact-avatar-bg', bg);
+            }
+            if (fg) {
+                contactHeroAvatar.style.setProperty('--contact-avatar-fg', fg);
+            }
+            return;
+        }
+
+        contactHeroAvatar.style.removeProperty('--contact-avatar-bg');
+        contactHeroAvatar.style.removeProperty('--contact-avatar-fg');
+    };
+
+    const generateContactTaskId = () => {
+        if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+            return `task_${crypto.randomUUID()}`;
+        }
+
+        return `task_${Date.now()}`;
+    };
+
+    const populateTaskAssigneeSelect = (select, users, selectedId = '0') => {
+        if (!(select instanceof HTMLSelectElement)) {
+            return;
+        }
+
+        select.replaceChildren();
+        users.forEach((user) => {
+            const option = document.createElement('option');
+            option.value = String(user.id ?? '0');
+            option.textContent = user.name || '';
+            select.append(option);
+        });
+        select.value = String(selectedId ?? '0');
+    };
+
+    const updateContactTaskRowState = (row) => {
+        if (!(row instanceof HTMLElement)) {
+            return;
+        }
+        const doneInput = row.querySelector('[data-task-done]');
+        const isDone = doneInput instanceof HTMLInputElement && doneInput.checked;
+        row.classList.toggle('contact-task--done', isDone);
+    };
+
+    const summarizeContactTasks = (tasks) => {
+        const open = tasks.filter((task) => !task.done);
+        open.sort((a, b) => {
+            const aDate = a.due_date || '9999-12-31';
+            const bDate = b.due_date || '9999-12-31';
+            if (aDate === bDate) {
+                return (a.title || '').localeCompare(b.title || '');
+            }
+            return aDate.localeCompare(bDate);
+        });
+
+        const next = open[0];
+        const assigneeLabel = next?.assignee_id && String(next.assignee_id) !== '0'
+            ? (cachedAssignableUsers.find((u) => String(u.id) === String(next.assignee_id))?.name || '')
+            : '';
+
+        return {
+            openCount: open.length,
+            nextTitle: next?.title || '',
+            nextDueLabel: next?.due_date ? formatOverviewDate(next.due_date) : '',
+            nextAssignee: assigneeLabel,
+        };
+    };
+
+    const updateContactTasksEmptyState = () => {
+        if (!(contactTasksList instanceof HTMLElement) || !(contactTasksEmpty instanceof HTMLElement)) {
+            return;
+        }
+        const count = contactTasksList.querySelectorAll('[data-contact-task]').length;
+        contactTasksEmpty.hidden = count > 0;
+    };
+
+    const createContactTaskRow = (task, users) => {
+        if (!(contactTaskTemplate instanceof HTMLTemplateElement)) {
+            return null;
+        }
+
+        const fragment = contactTaskTemplate.content.cloneNode(true);
+        const row = fragment.querySelector('[data-contact-task]');
+        if (!(row instanceof HTMLElement)) {
+            return null;
+        }
+
+        const idInput = row.querySelector('[data-task-id]');
+        const titleInput = row.querySelector('[data-task-title]');
+        const dueInput = row.querySelector('[data-task-due]');
+        const assigneeSelect = row.querySelector('[data-task-assignee]');
+        const doneInput = row.querySelector('[data-task-done]');
+        const commentInput = row.querySelector('[data-task-comment]');
+
+        if (idInput instanceof HTMLInputElement) {
+            idInput.value = task.id || generateContactTaskId();
+        }
+        if (titleInput instanceof HTMLInputElement) {
+            titleInput.value = task.title || '';
+        }
+        if (dueInput instanceof HTMLInputElement) {
+            dueInput.value = task.due_date || '';
+        }
+        if (commentInput instanceof HTMLTextAreaElement) {
+            commentInput.value = task.comment || '';
+        }
+        if (doneInput instanceof HTMLInputElement) {
+            doneInput.checked = Boolean(task.done);
+        }
+
+        populateTaskAssigneeSelect(
+            assigneeSelect,
+            users,
+            String(task.assignee_id ?? '0'),
+        );
+        updateContactTaskRowState(row);
+
+        return row;
+    };
+
+    const renderContactTasks = (tasks, users) => {
+        if (!(contactTasksList instanceof HTMLElement)) {
+            return;
+        }
+
+        cachedAssignableUsers = Array.isArray(users) ? users : cachedAssignableUsers;
+        contactTasksList.replaceChildren();
+
+        const safeTasks = Array.isArray(tasks) ? tasks : [];
+        safeTasks.forEach((task) => {
+            const row = createContactTaskRow(task, cachedAssignableUsers);
+            if (row) {
+                contactTasksList.append(row);
+            }
+        });
+
+        updateContactTasksEmptyState();
+        refreshContactPresentation();
+    };
+
+    const collectContactTasks = () => {
+        if (!(contactTasksList instanceof HTMLElement)) {
+            return [];
+        }
+
+        const tasks = [];
+        contactTasksList.querySelectorAll('[data-contact-task]').forEach((row) => {
+            if (!(row instanceof HTMLElement)) {
+                return;
+            }
+
+            const idInput = row.querySelector('[data-task-id]');
+            const titleInput = row.querySelector('[data-task-title]');
+            const dueInput = row.querySelector('[data-task-due]');
+            const assigneeSelect = row.querySelector('[data-task-assignee]');
+            const doneInput = row.querySelector('[data-task-done]');
+            const commentInput = row.querySelector('[data-task-comment]');
+
+            const title = titleInput instanceof HTMLInputElement ? titleInput.value.trim() : '';
+            if (title === '') {
+                return;
+            }
+
+            tasks.push({
+                id: idInput instanceof HTMLInputElement && idInput.value
+                    ? idInput.value
+                    : generateContactTaskId(),
+                title,
+                due_date: dueInput instanceof HTMLInputElement ? dueInput.value : '',
+                assignee_id: assigneeSelect instanceof HTMLSelectElement
+                    ? Number.parseInt(assigneeSelect.value, 10) || 0
+                    : 0,
+                done: doneInput instanceof HTMLInputElement ? doneInput.checked : false,
+                comment: commentInput instanceof HTMLTextAreaElement ? commentInput.value : '',
+            });
+        });
+
+        return tasks;
+    };
+
+    const syncSelectPlaceholderState = () => {
+        if (!(contactForm instanceof HTMLFormElement)) {
+            return;
+        }
+
+        contactForm.querySelectorAll('select.crm-field__select').forEach((select) => {
+            if (!(select instanceof HTMLSelectElement)) {
+                return;
+            }
+            select.classList.toggle('crm-field__select--empty', select.value === '');
+        });
+    };
+
+    const refreshContactPresentation = () => {
+        if (!(contactForm instanceof HTMLFormElement)) {
+            return;
+        }
+
+        const nameInput = contactForm.querySelector('#contact-detail-name');
+        const companyInput = contactForm.querySelector('#contact-detail-company');
+        const jobInput = contactForm.querySelector('#contact-detail-job');
+        const emailInput = contactForm.querySelector('#contact-detail-email');
+        const phoneInput = contactForm.querySelector('#contact-detail-phone');
+        const mobileInput = contactForm.querySelector('#contact-detail-mobile');
+        const sourceSelect = contactForm.querySelector('[name="source"]');
+        const prioritySelect = contactForm.querySelector('[name="priority"]');
+        const industryInput = contactForm.querySelector('[name="industry"]');
+        const dealInput = contactForm.querySelector('[name="deal_value"]');
+        const notesInput = contactForm.querySelector('#contact-detail-notes');
+
+        const name = nameInput instanceof HTMLInputElement ? nameInput.value.trim() : '';
+        const job = jobInput instanceof HTMLInputElement ? jobInput.value.trim() : '';
+        const company = companyInput instanceof HTMLInputElement ? companyInput.value.trim() : '';
+
+        if (contactHeroName) {
+            contactHeroName.textContent = name || 'Contact';
+        }
+        if (contactHeroAvatar) {
+            contactHeroAvatar.textContent = contactInitialsFromName(name);
+        }
+        if (contactHeroJob) {
+            contactHeroJob.textContent = job;
+        }
+        if (contactHeroCompany) {
+            contactHeroCompany.textContent = company;
+        }
+        if (contactHeroRoleSep instanceof HTMLElement) {
+            contactHeroRoleSep.hidden = !(job && company);
+        }
+
+        if (contactHeroStage) {
+            const stageLabel = contactStageSelect instanceof HTMLSelectElement
+                ? contactStageSelect.selectedOptions[0]?.textContent?.trim() || ''
+                : '';
+            contactHeroStage.textContent = stageLabel || '—';
+        }
+
+        if (contactHeroPriority instanceof HTMLElement) {
+            const priorityLabel = prioritySelect instanceof HTMLSelectElement
+                ? prioritySelect.selectedOptions[0]?.textContent?.trim() || ''
+                : '';
+            const priorityValue = prioritySelect instanceof HTMLSelectElement ? prioritySelect.value : 'medium';
+            contactHeroPriority.textContent = priorityLabel || '—';
+            contactHeroPriority.dataset.priority = priorityValue;
+        }
+
+        const email = emailInput instanceof HTMLInputElement ? emailInput.value.trim() : '';
+        const phone = phoneInput instanceof HTMLInputElement ? phoneInput.value.trim() : '';
+        const mobile = mobileInput instanceof HTMLInputElement ? mobileInput.value.trim() : '';
+
+        setLinkVisible(contactHeroEmailLink, `mailto:${email}`, email !== '');
+        setLinkVisible(contactHeroPhoneLink, `tel:${phone.replace(/\s/g, '')}`, phone !== '');
+        setLinkVisible(contactHeroMobileLink, `tel:${mobile.replace(/\s/g, '')}`, mobile !== '');
+
+        const overviewNext = contactDetailModal?.querySelector('[data-contact-overview-next-action]');
+        const overviewNextDate = contactDetailModal?.querySelector('[data-contact-overview-next-date]');
+        const overviewTasksCount = contactDetailModal?.querySelector('[data-contact-overview-tasks-count]');
+        const overviewDeal = contactDetailModal?.querySelector('[data-contact-overview-deal]');
+        const overviewSource = contactDetailModal?.querySelector('[data-contact-overview-source]');
+        const overviewIndustry = contactDetailModal?.querySelector('[data-contact-overview-industry]');
+        const overviewAddress = contactDetailModal?.querySelector('[data-contact-overview-address]');
+        const overviewNotes = contactDetailModal?.querySelector('[data-contact-overview-notes]');
+
+        const taskSummary = summarizeContactTasks(collectContactTasks());
+
+        if (overviewNext) {
+            overviewNext.textContent = displayOrDash(taskSummary.nextTitle);
+        }
+        if (overviewNextDate instanceof HTMLElement) {
+            const parts = [];
+            if (taskSummary.nextDueLabel) {
+                parts.push(`Échéance : ${taskSummary.nextDueLabel}`);
+            }
+            if (taskSummary.nextAssignee) {
+                parts.push(`Assigné à ${taskSummary.nextAssignee}`);
+            }
+            if (parts.length > 0) {
+                overviewNextDate.textContent = parts.join(' · ');
+                overviewNextDate.hidden = false;
+            } else {
+                overviewNextDate.textContent = '';
+                overviewNextDate.hidden = true;
+            }
+        }
+        if (overviewTasksCount instanceof HTMLElement) {
+            if (taskSummary.openCount > 0) {
+                overviewTasksCount.textContent = taskSummary.openCount === 1
+                    ? '1 tâche en cours'
+                    : `${taskSummary.openCount} tâches en cours`;
+                overviewTasksCount.hidden = false;
+            } else {
+                overviewTasksCount.textContent = '';
+                overviewTasksCount.hidden = true;
+            }
+        }
+        if (overviewDeal) {
+            overviewDeal.textContent = displayOrDash(
+                dealInput instanceof HTMLInputElement ? dealInput.value : '',
+            );
+        }
+        if (overviewSource) {
+            const sourceLabel = sourceSelect instanceof HTMLSelectElement
+                ? sourceSelect.selectedOptions[0]?.textContent?.trim() || ''
+                : '';
+            overviewSource.textContent = displayOrDash(sourceLabel === 'Non renseigné' ? '' : sourceLabel);
+        }
+        if (overviewIndustry) {
+            overviewIndustry.textContent = displayOrDash(
+                industryInput instanceof HTMLInputElement ? industryInput.value : '',
+            );
+        }
+        if (overviewAddress) {
+            overviewAddress.textContent = displayOrDash(buildAddressDisplay());
+        }
+        if (overviewNotes) {
+            overviewNotes.textContent = truncateNotesPreview(
+                notesInput instanceof HTMLTextAreaElement ? notesInput.value : '',
+            );
+        }
+
+        refreshOverviewCustomFields();
+        syncSelectPlaceholderState();
+    };
+
+    const isContactCustomFieldControl = (el) => {
+        if (!(el instanceof HTMLElement)) {
+            return false;
+        }
+        return el.hasAttribute('data-custom-field-input')
+            || el.dataset.customFieldFilePicker !== undefined
+            || el.dataset.contactCustomFieldFileRemove !== undefined
+            || Boolean(el.closest('[data-contact-custom-fields-group]'));
+    };
+
+    const setContactFormReadonly = (readonly, { allowCustomFields = false } = {}) => {
+        if (!(contactForm instanceof HTMLFormElement)) {
+            return;
+        }
+        contactForm.querySelectorAll('input, textarea, select, button').forEach((el) => {
+            if (!(el instanceof HTMLElement)) {
+                return;
+            }
+            if (el.hasAttribute('data-contact-admin-control')) {
+                return;
+            }
+            if (readonly && allowCustomFields && isContactCustomFieldControl(el)) {
+                return;
+            }
+            el.toggleAttribute('disabled', readonly);
+        });
+        if (contactTaskAdd instanceof HTMLButtonElement) {
+            contactTaskAdd.disabled = readonly;
+        }
+        if (contactSaveBtn instanceof HTMLButtonElement) {
+            contactSaveBtn.disabled = readonly && !allowCustomFields;
+        }
+    };
+
+    const fillContactForm = (contact, options = {}) => {
+        const preserveTab = Boolean(options.preserveTab);
+
+        if (!(contactForm instanceof HTMLFormElement)) {
+            return;
+        }
+
+        populateStageSelect(contact.stages, contact.stage);
+
+        const nameInput = contactForm.querySelector('#contact-detail-name');
+        const companyInput = contactForm.querySelector('#contact-detail-company');
+        const emailInput = contactForm.querySelector('#contact-detail-email');
+        const phoneInput = contactForm.querySelector('#contact-detail-phone');
+        const notesInput = contactForm.querySelector('#contact-detail-notes');
+
+        if (contactHiddenId instanceof HTMLInputElement) {
+            contactHiddenId.value = contact.id || '';
+        }
+        if (nameInput instanceof HTMLInputElement) {
+            nameInput.value = contact.name || '';
+        }
+        if (companyInput instanceof HTMLInputElement) {
+            companyInput.value = contact.company || '';
+        }
+        if (emailInput instanceof HTMLInputElement) {
+            emailInput.value = contact.email || '';
+        }
+        if (phoneInput instanceof HTMLInputElement) {
+            phoneInput.value = contact.phone || '';
+        }
+        if (notesInput instanceof HTMLTextAreaElement) {
+            notesInput.value = contact.notes || '';
+        }
+
+        contactProfileFieldNames.forEach((fieldName) => {
+            const field = contactForm.querySelector(`[name="${fieldName}"]`);
+            if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement || field instanceof HTMLSelectElement) {
+                field.value = contact[fieldName] || (fieldName === 'priority' ? 'medium' : '');
+            }
+        });
+
+        loadedCustomFieldsSnapshot = normalizeCustomFieldsRecord(contact.custom_fields || {});
+        resetTouchedCustomFields();
+        renderCustomFieldMounts(loadedCustomFieldsSnapshot);
+
+        if (contactHeroAvatar) {
+            contactHeroAvatar.textContent = contact.initials || '?';
+        }
+        syncHeroAvatarTint(contact);
+        if (contactHeroUpdated) {
+            contactHeroUpdated.textContent = formatContactDate(contact);
+        }
+
+        cachedAssignableUsers = Array.isArray(contact.assignable_users) ? contact.assignable_users : [];
+        renderContactTasks(Array.isArray(contact.tasks) ? contact.tasks : [], cachedAssignableUsers);
+
+        refreshContactPresentation();
+        if (!preserveTab) {
+            activateContactTab('overview');
+        }
+
+        const isDemo = Boolean(contact.is_demo);
+        if (contactDemoNotice instanceof HTMLElement) {
+            contactDemoNotice.hidden = !isDemo;
+        }
+        setContactFormReadonly(isDemo, { allowCustomFields: isDemo });
+    };
+
+    const closeContactDetailModal = () => {
+        if (!(contactDetailModal instanceof HTMLElement)) {
+            return;
+        }
+        closeCrmModal(contactDetailModal, {
+            onClosed: () => {
+                setContactFeedback();
+                contactLoadToken += 1;
+                if (lastContactModalFocus instanceof HTMLElement) {
+                    lastContactModalFocus.focus();
+                }
+                lastContactModalFocus = null;
+            },
+        });
+    };
+
+    const openContactDetailModal = async (contactId, trigger) => {
+        if (!(contactDetailModal instanceof HTMLElement) || !contactId) {
+            return;
+        }
+
+        const id = String(contactId).trim();
+        lastContactModalFocus = trigger instanceof HTMLElement ? trigger : null;
+        const loadToken = ++contactLoadToken;
+
+        openCrmModal(contactDetailModal);
+        setContactFeedback();
+        setContactFormReadonly(true);
+        if (contactDemoNotice instanceof HTMLElement) {
+            contactDemoNotice.hidden = true;
+        }
+        if (contactHeroName) {
+            contactHeroName.textContent = '…';
+        }
+        if (contactHeroUpdated) {
+            contactHeroUpdated.textContent = '';
+        }
+        activateContactTab('overview');
+
+        try {
+            const data = await crmRequest('harmony_get_contact', { contact_id: id });
+            if (loadToken !== contactLoadToken || contactDetailModal.hidden) {
+                return;
+            }
+            if (!data.contact) {
+                throw new Error('contact_missing');
+            }
+            fillContactForm(data.contact);
+            contactForm?.querySelector('#contact-detail-name')?.focus();
+        } catch (error) {
+            if (loadToken !== contactLoadToken) {
+                return;
+            }
+            const message = error instanceof Error && error.message !== 'request_failed'
+                ? error.message
+                : 'Impossible de charger ce contact.';
+            setContactFeedback(message);
+            setContactFormReadonly(true);
+        }
+    };
+
+    const applyContactToBoard = (contact) => {
+        const targetList = board.querySelector(
+            `.contacts-board__cards[data-stage="${CSS.escape(contact.stage)}"]`,
+        );
+        if (!targetList) {
+            return;
+        }
+
+        let card = findContactCard(contact.id);
+        if (!(card instanceof HTMLElement)) {
+            return;
+        }
+
+        const fromList = card.closest('.contacts-board__cards');
+        const stageChanged = card.dataset.stage !== contact.stage;
+
+        updateContactCardContent(card, contact);
+        card.dataset.stage = contact.stage;
+        if (contact.name) {
+            card.setAttribute('aria-label', `Ouvrir la fiche de ${contact.name}`);
+        }
+
+        if (stageChanged && fromList instanceof HTMLElement && fromList !== targetList) {
+            const topsTarget = snapshotCardTops(targetList);
+            const topsSource = snapshotCardTops(fromList);
+            insertCardAtTop(targetList, card);
+            playReflowAnimation(targetList, topsTarget);
+            playReflowAnimation(fromList, topsSource);
+            markCardLanded(card);
+            updateColumnBadge(fromList);
+        }
+        updateColumnBadge(targetList);
     };
 
     const removeColumnFromDom = (stage) => {
@@ -640,6 +1504,789 @@ export default function contactsBoard(board) {
         return node.innerHTML;
     };
 
+    let customFieldDefs = [];
+    try {
+        const parsedDefs = JSON.parse(board.dataset.customFieldDefs || '[]');
+        customFieldDefs = Array.isArray(parsedDefs) ? parsedDefs : [];
+    } catch {
+        customFieldDefs = [];
+    }
+
+    /** Valeurs chargées depuis le serveur (filet si les champs ne sont pas montés dans le DOM). */
+    let loadedCustomFieldsSnapshot = {};
+
+    /** Champs personnalisés modifiés pendant l’édition courante (envoi partiel à l’enregistrement). */
+    const touchedCustomFieldIds = new Set();
+
+    const markCustomFieldTouched = (fieldId) => {
+        const id = String(fieldId || '').trim();
+        if (id !== '') {
+            touchedCustomFieldIds.add(id);
+        }
+    };
+
+    const resetTouchedCustomFields = () => {
+        touchedCustomFieldIds.clear();
+    };
+
+    const normalizeCustomFieldsRecord = (record) => {
+        const values = {};
+        if (!record || typeof record !== 'object') {
+            return values;
+        }
+        Object.entries(record).forEach(([key, value]) => {
+            if (!key) {
+                return;
+            }
+            if (value && typeof value === 'object') {
+                values[key] = JSON.stringify(value);
+            } else {
+                values[key] = String(value ?? '');
+            }
+        });
+
+        return values;
+    };
+
+    const getCustomFieldValueRoot = () => {
+        if (contactForm instanceof HTMLFormElement) {
+            return contactForm;
+        }
+        if (contactDetailModal instanceof HTMLElement) {
+            return contactDetailModal;
+        }
+
+        return null;
+    };
+
+    const getCustomFieldValueEl = (fieldId) => {
+        const root = getCustomFieldValueRoot();
+        if (!root) {
+            return null;
+        }
+
+        return root.querySelector(`[data-custom-field-input][data-custom-field-id="${CSS.escape(fieldId)}"]`);
+    };
+
+    const customFieldDefById = () => Object.fromEntries(
+        customFieldDefs.filter((def) => def?.id).map((def) => [def.id, def]),
+    );
+
+    const collectCustomFields = () => {
+        const values = { ...loadedCustomFieldsSnapshot };
+        const defsById = customFieldDefById();
+
+        const fieldRoot = getCustomFieldValueRoot();
+        if (!fieldRoot) {
+            return values;
+        }
+
+        fieldRoot.querySelectorAll('[data-custom-field-input]').forEach((el) => {
+            if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement)) {
+                return;
+            }
+            const fieldId = el.dataset.customFieldId;
+            if (!fieldId) {
+                return;
+            }
+            let fieldValue = el.value;
+            if (
+                fieldValue === ''
+                && typeof loadedCustomFieldsSnapshot[fieldId] === 'string'
+                && loadedCustomFieldsSnapshot[fieldId] !== ''
+            ) {
+                fieldValue = loadedCustomFieldsSnapshot[fieldId];
+            }
+            values[fieldId] = fieldValue;
+        });
+
+        customFieldDefs.forEach((def) => {
+            const fieldId = def?.id;
+            if (!fieldId || fieldId in values) {
+                return;
+            }
+            const control = getCustomFieldValueEl(fieldId);
+            if (
+                control instanceof HTMLInputElement
+                || control instanceof HTMLTextAreaElement
+                || control instanceof HTMLSelectElement
+            ) {
+                values[fieldId] = control.value;
+            }
+        });
+
+        return values;
+    };
+
+    const parseCustomFieldDocument = (rawValue) => {
+        const raw = String(rawValue || '').trim();
+        if (raw === '') {
+            return null;
+        }
+
+        try {
+            const data = JSON.parse(raw);
+            if (data && typeof data === 'object' && (data.url || data.id)) {
+                return data;
+            }
+        } catch {
+            return null;
+        }
+
+        return null;
+    };
+
+    const syncDocumentFieldPreview = (wrap, rawValue) => {
+        if (!(wrap instanceof HTMLElement)) {
+            return;
+        }
+
+        const hidden = wrap.querySelector('[data-custom-field-input]');
+        const preview = wrap.querySelector('[data-contact-custom-field-file-preview]');
+        const link = wrap.querySelector('[data-contact-custom-field-file-link]');
+        const nameEl = wrap.querySelector('[data-contact-custom-field-file-name]');
+        const fileInput = wrap.querySelector('[data-custom-field-file-picker]');
+        const uploadZone = wrap.querySelector('[data-contact-custom-field-file-upload]');
+
+        const doc = parseCustomFieldDocument(rawValue);
+        if (hidden instanceof HTMLInputElement) {
+            if (typeof rawValue === 'string' && rawValue.trim() !== '' && doc) {
+                hidden.value = rawValue.trim();
+            } else if (doc) {
+                hidden.value = JSON.stringify(doc);
+            } else {
+                hidden.value = '';
+            }
+        }
+
+        if (!(preview instanceof HTMLElement)) {
+            return;
+        }
+
+        if (doc?.url || doc?.id) {
+            if (link instanceof HTMLAnchorElement) {
+                if (doc.url) {
+                    link.href = doc.url;
+                } else {
+                    link.removeAttribute('href');
+                }
+            }
+            if (nameEl instanceof HTMLElement) {
+                nameEl.textContent = doc.name || 'Document';
+            }
+            preview.hidden = false;
+            if (uploadZone instanceof HTMLElement) {
+                uploadZone.hidden = true;
+            }
+        } else {
+            preview.hidden = true;
+            if (uploadZone instanceof HTMLElement) {
+                uploadZone.hidden = false;
+            }
+            if (fileInput instanceof HTMLInputElement) {
+                fileInput.value = '';
+            }
+        }
+    };
+
+    const uploadCustomFieldDocument = async (fieldId, file) => {
+        const contactId = contactHiddenId instanceof HTMLInputElement ? contactHiddenId.value.trim() : '';
+        if (!contactId || !fieldId || !(file instanceof File)) {
+            return;
+        }
+
+        const data = await crmRequest('harmony_upload_contact_custom_field_file', {
+            contact_id: contactId,
+            field_id: fieldId,
+            file,
+        });
+
+        const wrap = contactForm?.querySelector(`[data-contact-custom-field-file="${CSS.escape(fieldId)}"]`);
+        const storedValue = typeof data.value === 'string' && data.value !== ''
+            ? data.value
+            : (data.file ? JSON.stringify(data.file) : '');
+        if (storedValue !== '') {
+            syncDocumentFieldPreview(wrap, storedValue);
+        }
+        markCustomFieldTouched(fieldId);
+        const domSnapshot = collectCustomFields();
+        if (data.contact_custom_fields && typeof data.contact_custom_fields === 'object') {
+            loadedCustomFieldsSnapshot = {
+                ...domSnapshot,
+                ...normalizeCustomFieldsRecord(data.contact_custom_fields),
+            };
+        } else if (storedValue !== '') {
+            loadedCustomFieldsSnapshot = {
+                ...domSnapshot,
+                [fieldId]: storedValue,
+            };
+        } else {
+            loadedCustomFieldsSnapshot = domSnapshot;
+        }
+
+        refreshOverviewCustomFields();
+    };
+
+    const formatCustomFieldDisplayValue = (def, rawValue) => {
+        const value = String(rawValue || '').trim();
+        if (value === '') {
+            return '—';
+        }
+        if (def.type === 'document') {
+            const doc = parseCustomFieldDocument(value);
+            return doc?.name || '—';
+        }
+        if (def.type === 'select' && Array.isArray(def.options)) {
+            const match = def.options.find((opt) => opt.value === value);
+            return match?.label || value;
+        }
+        if (def.type === 'date') {
+            const parts = value.split('-');
+            if (parts.length === 3) {
+                return `${parts[2]}/${parts[1]}/${parts[0]}`;
+            }
+        }
+
+        return value;
+    };
+
+    const formatCustomFieldOptionsForApi = (def) => {
+        if (def.type !== 'select' || !Array.isArray(def.options)) {
+            return '';
+        }
+
+        return def.options.map((opt) => `${opt.value}|${opt.label}`).join('\n');
+    };
+
+    const createCustomFieldControl = (def) => {
+        const fieldId = def.id;
+        const labelText = def.label || fieldId;
+        const wrap = document.createElement('p');
+        wrap.className = `crm-field${def.full_width ? ' crm-field--full' : ''}`;
+        wrap.dataset.contactCustomField = fieldId;
+
+        const label = document.createElement('span');
+        label.className = 'crm-field__label';
+        label.textContent = labelText;
+
+        if (def.type === 'document') {
+            const box = document.createElement('div');
+            box.className = 'contact-custom-field-file';
+            box.dataset.contactCustomFieldFile = fieldId;
+
+            const hidden = document.createElement('input');
+            hidden.type = 'hidden';
+            hidden.dataset.customFieldInput = 'true';
+            hidden.dataset.customFieldId = fieldId;
+
+            const uploadZone = document.createElement('div');
+            uploadZone.className = 'contact-custom-field-file__upload';
+            uploadZone.dataset.contactCustomFieldFileUpload = 'true';
+
+            const pickerId = `contact-cf-picker-${fieldId.replace(/[^a-z0-9_-]/gi, '-')}`;
+
+            const fileInput = document.createElement('input');
+            fileInput.type = 'file';
+            fileInput.id = pickerId;
+            fileInput.className = 'contact-custom-field-file__picker';
+            fileInput.dataset.customFieldFilePicker = fieldId;
+            fileInput.accept = 'application/pdf,image/*,.doc,.docx,.xls,.xlsx,.txt';
+
+            const trigger = document.createElement('label');
+            trigger.className = 'contact-custom-field-file__trigger';
+            trigger.htmlFor = pickerId;
+            trigger.innerHTML = '<span class="contact-custom-field-file__trigger-icon" aria-hidden="true"></span><span class="contact-custom-field-file__trigger-text">Choisir un fichier</span>';
+
+            const hint = document.createElement('span');
+            hint.className = 'contact-custom-field-file__hint';
+            hint.textContent = 'PDF, images, Word, Excel ou texte.';
+
+            uploadZone.append(fileInput, trigger, hint);
+
+            const preview = document.createElement('div');
+            preview.className = 'contact-custom-field-file__preview';
+            preview.dataset.contactCustomFieldFilePreview = 'true';
+            preview.hidden = true;
+
+            const link = document.createElement('a');
+            link.className = 'contact-custom-field-file__link';
+            link.dataset.contactCustomFieldFileLink = 'true';
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+
+            const nameSpan = document.createElement('span');
+            nameSpan.className = 'contact-custom-field-file__name';
+            nameSpan.dataset.contactCustomFieldFileName = 'true';
+            link.append(nameSpan);
+
+            const removeBtn = document.createElement('button');
+            removeBtn.type = 'button';
+            removeBtn.className = 'contact-custom-field-file__remove';
+            removeBtn.dataset.contactCustomFieldFileRemove = fieldId;
+            removeBtn.textContent = 'Retirer';
+
+            preview.append(link, removeBtn);
+            box.append(hidden, uploadZone, preview);
+            wrap.append(label, box);
+
+            return wrap;
+        }
+
+        let control;
+        const commonAttrs = {
+            'data-custom-field-input': 'true',
+            'data-custom-field-id': fieldId,
+            'data-contact-live': 'true',
+        };
+
+        switch (def.type) {
+            case 'textarea':
+                control = document.createElement('textarea');
+                control.className = 'crm-field__textarea';
+                control.rows = 4;
+                control.maxLength = 5000;
+                break;
+            case 'number':
+                control = document.createElement('input');
+                control.type = 'text';
+                control.className = 'crm-field__input';
+                control.inputMode = 'decimal';
+                control.maxLength = 40;
+                break;
+            case 'date':
+                control = document.createElement('input');
+                control.type = 'date';
+                control.className = 'crm-field__input';
+                break;
+            case 'url':
+                control = document.createElement('input');
+                control.type = 'url';
+                control.className = 'crm-field__input';
+                control.maxLength = 200;
+                control.placeholder = 'https://';
+                break;
+            case 'select':
+                control = document.createElement('select');
+                control.className = 'crm-field__input crm-field__select';
+                {
+                    const empty = document.createElement('option');
+                    empty.value = '';
+                    empty.textContent = 'Non renseigné';
+                    control.append(empty);
+                    (def.options || []).forEach((opt) => {
+                        const option = document.createElement('option');
+                        option.value = opt.value;
+                        option.textContent = opt.label;
+                        control.append(option);
+                    });
+                }
+                break;
+            default:
+                control = document.createElement('input');
+                control.type = 'text';
+                control.className = 'crm-field__input';
+                control.maxLength = 200;
+        }
+
+        Object.entries(commonAttrs).forEach(([key, val]) => {
+            control.setAttribute(key, val);
+        });
+
+        wrap.append(label, control);
+
+        return wrap;
+    };
+
+    const refreshOverviewCustomFields = () => {
+        const grid = contactDetailModal?.querySelector('[data-contact-overview-custom-grid]');
+        if (!(grid instanceof HTMLElement)) {
+            return;
+        }
+
+        const overviewDefs = customFieldDefs.filter((def) => def.tab === 'overview');
+        grid.replaceChildren();
+
+        if (overviewDefs.length === 0) {
+            grid.hidden = true;
+            return;
+        }
+
+        overviewDefs.forEach((def) => {
+            const el = getCustomFieldValueEl(def.id);
+            let raw = '';
+            if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
+                raw = el.value;
+            }
+            const card = document.createElement('div');
+            card.className = 'contact-overview__card';
+            const title = document.createElement('h3');
+            title.className = 'contact-overview__label';
+            title.textContent = def.label || '';
+            const value = document.createElement('p');
+            value.className = 'contact-overview__value';
+
+            if (def.type === 'document') {
+                const doc = parseCustomFieldDocument(raw);
+                if (doc?.url) {
+                    const link = document.createElement('a');
+                    link.href = doc.url;
+                    link.target = '_blank';
+                    link.rel = 'noopener noreferrer';
+                    link.textContent = doc.name || 'Document';
+                    value.append(link);
+                } else {
+                    value.textContent = '—';
+                }
+            } else {
+                value.textContent = formatCustomFieldDisplayValue(def, raw);
+            }
+
+            card.append(title, value);
+            grid.append(card);
+        });
+
+        grid.hidden = false;
+    };
+
+    const updateCustomFieldGroupsVisibility = () => {
+        if (!(contactDetailModal instanceof HTMLElement)) {
+            return;
+        }
+
+        contactDetailModal.querySelectorAll('[data-contact-custom-fields-group]').forEach((group) => {
+            if (!(group instanceof HTMLElement)) {
+                return;
+            }
+            const tab = group.dataset.contactCustomFieldsGroup || '';
+            const count = customFieldDefs.filter((def) => def.tab === tab).length;
+            group.hidden = count === 0;
+        });
+    };
+
+    const renderCustomFieldMounts = (values = {}) => {
+        if (!(contactDetailModal instanceof HTMLElement)) {
+            return;
+        }
+
+        contactDetailModal.querySelectorAll('[data-contact-custom-field-mount]').forEach((mount) => {
+            if (!(mount instanceof HTMLElement)) {
+                return;
+            }
+            const tab = mount.dataset.contactCustomFieldMount || '';
+            mount.replaceChildren();
+
+            const defs = customFieldDefs.filter((def) => def.tab === tab);
+            defs.forEach((def) => {
+                const field = createCustomFieldControl(def);
+                mount.append(field);
+                let stored = values[def.id] ?? '';
+                if (stored && typeof stored === 'object') {
+                    stored = JSON.stringify(stored);
+                }
+                if (def.type === 'document') {
+                    const fileWrap = field.querySelector('[data-contact-custom-field-file]');
+                    syncDocumentFieldPreview(fileWrap, stored);
+                } else {
+                    const control = field.querySelector('[data-custom-field-input]');
+                    if (control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement || control instanceof HTMLSelectElement) {
+                        control.value = stored;
+                    }
+                }
+            });
+        });
+
+        updateCustomFieldGroupsVisibility();
+        refreshOverviewCustomFields();
+        syncSelectPlaceholderState();
+    };
+
+    const adoptCustomFieldDefs = (nextDefs) => {
+        if (!Array.isArray(nextDefs)) {
+            return;
+        }
+        customFieldDefs = nextDefs;
+        board.dataset.customFieldDefs = JSON.stringify(nextDefs);
+        const snapshot = collectCustomFields();
+        renderCustomFieldMounts(snapshot);
+        renderCustomFieldsManageList(selectedCustomFieldManageId);
+    };
+
+    const setCustomFieldsManageFeedback = (message = '', variant = 'error') => {
+        if (customFieldsManageFeedbackTimer !== null) {
+            window.clearTimeout(customFieldsManageFeedbackTimer);
+            customFieldsManageFeedbackTimer = null;
+        }
+
+        const feedback = customFieldsManageModal?.querySelector('[data-contact-custom-fields-manage-feedback]');
+        if (!(feedback instanceof HTMLElement)) {
+            return;
+        }
+        if (!message) {
+            hideFeedbackElement(feedback, { animateSuccess: true });
+            return;
+        }
+
+        showFeedbackElement(feedback, message, variant);
+
+        if (variant === 'success') {
+            customFieldsManageFeedbackTimer = window.setTimeout(() => {
+                customFieldsManageFeedbackTimer = null;
+                hideFeedbackElement(feedback, { animateSuccess: true });
+            }, 3000);
+        }
+    };
+
+    const getCustomFieldsManageFormElements = () => {
+        const form = customFieldsManageModal?.querySelector('[data-contact-custom-fields-manage-form]');
+        if (!(form instanceof HTMLFormElement)) {
+            return null;
+        }
+
+        return {
+            form,
+            idInput: form.querySelector('[data-contact-custom-fields-manage-id]'),
+            labelInput: form.querySelector('[data-contact-custom-fields-manage-label]'),
+            tabSelect: form.querySelector('[data-contact-custom-fields-manage-tab]'),
+            typeSelect: form.querySelector('[data-contact-custom-fields-manage-type]'),
+            optionsWrap: form.querySelector('[data-contact-custom-fields-manage-options-wrap]'),
+            optionsInput: form.querySelector('[data-contact-custom-fields-manage-options]'),
+            fullWidthInput: form.querySelector('[data-contact-custom-fields-manage-full-width]'),
+            deleteBtn: form.querySelector('[data-contact-custom-fields-manage-delete]'),
+            editorTitle: customFieldsManageModal?.querySelector('[data-contact-custom-fields-manage-editor-title]'),
+            saveBtn: form.querySelector('[data-contact-custom-fields-manage-save]'),
+        };
+    };
+
+    const syncCustomFieldsManageOptionsVisibility = () => {
+        const els = getCustomFieldsManageFormElements();
+        if (!els || !(els.optionsWrap instanceof HTMLElement) || !(els.typeSelect instanceof HTMLSelectElement)) {
+            return;
+        }
+        els.optionsWrap.hidden = els.typeSelect.value !== 'select';
+    };
+
+    const fillCustomFieldsManageForm = (def = null) => {
+        const els = getCustomFieldsManageFormElements();
+        if (!els) {
+            return;
+        }
+
+        const isEdit = Boolean(def?.id);
+        selectedCustomFieldManageId = isEdit ? def.id : null;
+
+        if (els.editorTitle instanceof HTMLElement) {
+            els.editorTitle.textContent = isEdit ? 'Modifier le champ' : 'Nouveau champ';
+        }
+        if (els.idInput instanceof HTMLInputElement) {
+            els.idInput.value = isEdit ? def.id : '';
+        }
+        if (els.labelInput instanceof HTMLInputElement) {
+            els.labelInput.value = isEdit ? (def.label || '') : '';
+        }
+        if (els.tabSelect instanceof HTMLSelectElement) {
+            els.tabSelect.value = isEdit ? (def.tab || 'identity') : (els.tabSelect.value || 'identity');
+        }
+        if (els.typeSelect instanceof HTMLSelectElement) {
+            els.typeSelect.value = isEdit ? (def.type || 'text') : 'text';
+        }
+        if (els.optionsInput instanceof HTMLTextAreaElement) {
+            const lines = isEdit && Array.isArray(def.options)
+                ? def.options.map((opt) => `${opt.value}|${opt.label}`)
+                : [];
+            els.optionsInput.value = lines.join('\n');
+        }
+        if (els.fullWidthInput instanceof HTMLInputElement) {
+            els.fullWidthInput.checked = isEdit ? Boolean(def.full_width) : false;
+        }
+        if (els.deleteBtn instanceof HTMLButtonElement) {
+            els.deleteBtn.hidden = !isEdit;
+        }
+
+        syncCustomFieldsManageOptionsVisibility();
+        renderCustomFieldsManageList(selectedCustomFieldManageId);
+    };
+
+    const renderCustomFieldsManageList = (selectedId = null) => {
+        const list = customFieldsManageModal?.querySelector('[data-contact-custom-fields-manage-list]');
+        const empty = customFieldsManageModal?.querySelector('[data-contact-custom-fields-manage-empty]');
+        if (!(list instanceof HTMLElement)) {
+            return;
+        }
+
+        list.replaceChildren();
+
+        if (customFieldDefs.length === 0) {
+            if (empty instanceof HTMLElement) {
+                empty.hidden = false;
+            }
+            return;
+        }
+
+        if (empty instanceof HTMLElement) {
+            empty.hidden = true;
+        }
+
+        customFieldDefs.forEach((def) => {
+            const item = document.createElement('li');
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'custom-fields-manage__item';
+            if (def.id === selectedId) {
+                btn.classList.add('custom-fields-manage__item--active');
+            }
+            btn.dataset.contactCustomFieldsManagePick = def.id;
+            const tabLabel = customFieldTabLabels[def.tab] || def.tab;
+            const typeLabel = customFieldTypeLabels[def.type] || def.type;
+            btn.innerHTML = `
+                <span class="custom-fields-manage__item-label">${escapeHtml(def.label || def.id)}</span>
+                <span class="custom-fields-manage__item-meta">${escapeHtml(tabLabel)} · ${escapeHtml(typeLabel)}</span>
+            `;
+            item.append(btn);
+            list.append(item);
+        });
+    };
+
+    const openCustomFieldsManageModal = () => {
+        if (!(customFieldsManageModal instanceof HTMLElement) || !canManageCustomFields) {
+            return;
+        }
+
+        setCustomFieldsManageFeedback();
+        fillCustomFieldsManageForm(null);
+        openCrmModal(customFieldsManageModal, {
+            onOpened: () => getCustomFieldsManageFormElements()?.labelInput?.focus(),
+        });
+    };
+
+    const closeCustomFieldsManageModal = () => {
+        if (!(customFieldsManageModal instanceof HTMLElement)) {
+            return;
+        }
+        closeCrmModal(customFieldsManageModal, {
+            onClosed: () => setCustomFieldsManageFeedback(),
+        });
+    };
+
+    const saveCustomFieldsManageForm = async () => {
+        const els = getCustomFieldsManageFormElements();
+        if (!els || !canManageCustomFields) {
+            return;
+        }
+
+        const label = els.labelInput instanceof HTMLInputElement ? els.labelInput.value.trim() : '';
+        if (label === '') {
+            setCustomFieldsManageFeedback('Le libellé est obligatoire.');
+            els.labelInput?.focus();
+            return;
+        }
+
+        const fieldId = els.idInput instanceof HTMLInputElement ? els.idInput.value.trim() : '';
+        const tab = els.tabSelect instanceof HTMLSelectElement ? els.tabSelect.value : 'identity';
+        const type = els.typeSelect instanceof HTMLSelectElement ? els.typeSelect.value : 'text';
+        const options = els.optionsInput instanceof HTMLTextAreaElement ? els.optionsInput.value : '';
+        const fullWidth = els.fullWidthInput instanceof HTMLInputElement && els.fullWidthInput.checked ? '1' : '0';
+
+        setCustomFieldsManageFeedback();
+        if (els.saveBtn instanceof HTMLButtonElement) {
+            els.saveBtn.disabled = true;
+        }
+
+        try {
+            const data = await crmRequest('harmony_save_contact_custom_field_def', {
+                field_id: fieldId,
+                label,
+                tab,
+                type,
+                options,
+                full_width: fullWidth,
+            });
+
+            const savedId = data.field?.id || fieldId;
+            if (Array.isArray(data.custom_field_defs)) {
+                customFieldDefs = data.custom_field_defs;
+                board.dataset.customFieldDefs = JSON.stringify(data.custom_field_defs);
+                const snapshot = collectCustomFields();
+                renderCustomFieldMounts(snapshot);
+            }
+
+            const savedDef = customFieldDefs.find((item) => item.id === savedId) || null;
+            fillCustomFieldsManageForm(savedDef);
+            setCustomFieldsManageFeedback('Champ enregistré.', 'success');
+        } catch (error) {
+            const message = error instanceof Error && error.message !== 'request_failed'
+                ? error.message
+                : 'Enregistrement impossible.';
+            setCustomFieldsManageFeedback(message);
+        } finally {
+            if (els.saveBtn instanceof HTMLButtonElement) {
+                els.saveBtn.disabled = false;
+            }
+        }
+    };
+
+    const closeCustomFieldDeleteModal = () => {
+        if (!(customFieldDeleteModal instanceof HTMLElement)) {
+            return;
+        }
+        closeCrmModal(customFieldDeleteModal, {
+            onClosed: () => {
+                pendingCustomFieldDeleteId = null;
+            },
+        });
+    };
+
+    const openCustomFieldDeleteModal = (fieldId) => {
+        if (!(customFieldDeleteModal instanceof HTMLElement) || !canManageCustomFields) {
+            return;
+        }
+
+        const def = customFieldDefs.find((item) => item.id === fieldId);
+        if (!def) {
+            return;
+        }
+
+        const textEl = customFieldDeleteModal.querySelector('[data-contact-custom-field-delete-text]');
+        const label = def.label || 'ce champ';
+        if (textEl instanceof HTMLElement) {
+            textEl.textContent = `Voulez-vous supprimer le champ « ${label} » ? Il disparaîtra de toutes les fiches contact.`;
+        }
+
+        pendingCustomFieldDeleteId = fieldId;
+        openCrmModal(customFieldDeleteModal, {
+            onOpened: () => customFieldDeleteModal.querySelector('[data-contact-custom-field-delete-confirm]')?.focus(),
+        });
+    };
+
+    const confirmCustomFieldDelete = async () => {
+        const fieldId = pendingCustomFieldDeleteId;
+        if (!fieldId || !canManageCustomFields) {
+            return;
+        }
+
+        const confirmBtn = customFieldDeleteModal?.querySelector('[data-contact-custom-field-delete-confirm]');
+        if (confirmBtn instanceof HTMLButtonElement) {
+            confirmBtn.disabled = true;
+        }
+
+        try {
+            const data = await crmRequest('harmony_delete_contact_custom_field_def', { field_id: fieldId });
+            if (Array.isArray(data.custom_field_defs)) {
+                adoptCustomFieldDefs(data.custom_field_defs);
+            }
+            fillCustomFieldsManageForm(null);
+            closeCustomFieldDeleteModal();
+        } catch (error) {
+            const message = error instanceof Error && error.message !== 'request_failed'
+                ? error.message
+                : 'Suppression impossible.';
+            setCustomFieldsManageFeedback(message);
+        } finally {
+            if (confirmBtn instanceof HTMLButtonElement) {
+                confirmBtn.disabled = false;
+            }
+        }
+    };
+
     const formatContactCount = (total) => {
         const safeTotal = Math.max(0, Number(total) || 0);
         const template = safeTotal === 1
@@ -675,6 +2322,10 @@ export default function contactsBoard(board) {
             return true;
         }
 
+        if (contactDetailModal instanceof HTMLElement && !contactDetailModal.hidden) {
+            return true;
+        }
+
         return false;
     };
 
@@ -700,6 +2351,15 @@ export default function contactsBoard(board) {
         return template.replace('%s', contact.date_display || contact.updated_at || '');
     };
 
+    const contactCardPriorityLabel = (contact) => {
+        if (contact.priority_label) {
+            return contact.priority_label;
+        }
+        const map = { high: 'Haute', medium: 'Normale', low: 'Basse' };
+        const key = contact.priority || 'medium';
+        return map[key] || key;
+    };
+
     const updateContactCardContent = (card, contact) => {
         const nameEl = card.querySelector('.contact-card__name');
         if (nameEl) {
@@ -709,6 +2369,30 @@ export default function contactsBoard(board) {
         const avatarEl = card.querySelector('.contact-card__avatar');
         if (avatarEl) {
             avatarEl.textContent = contact.initials || '?';
+        }
+
+        const priorityValue = contact.priority || 'medium';
+        const priorityLabel = contactCardPriorityLabel(contact);
+        let priorityEl = card.querySelector('.contact-card__priority');
+        if (!priorityEl) {
+            let nameRow = card.querySelector('.contact-card__name-row');
+            const nameHeading = card.querySelector('.contact-card__name');
+            if (!nameRow && nameHeading) {
+                nameRow = document.createElement('div');
+                nameRow.className = 'contact-card__name-row';
+                nameHeading.replaceWith(nameRow);
+                nameRow.append(nameHeading);
+            }
+            if (nameRow) {
+                priorityEl = document.createElement('span');
+                priorityEl.className = 'contact-card__priority';
+                nameRow.append(priorityEl);
+            }
+        }
+        if (priorityEl instanceof HTMLElement) {
+            priorityEl.dataset.priority = priorityValue;
+            priorityEl.textContent = priorityLabel;
+            priorityEl.title = `Priorité : ${priorityLabel}`;
         }
 
         let companyEl = card.querySelector('.contact-card__company');
@@ -746,6 +2430,9 @@ export default function contactsBoard(board) {
         card.className = 'contacts-board__card';
         card.dataset.contactId = contact.id;
         card.dataset.stage = contact.stage;
+        card.tabIndex = 0;
+        card.setAttribute('role', 'button');
+        card.setAttribute('aria-label', `Ouvrir la fiche de ${contact.name || 'contact'}`);
 
         const companyBlock = contact.company
             ? `<p class="contact-card__company">${escapeHtml(contact.company)}</p>`
@@ -754,12 +2441,18 @@ export default function contactsBoard(board) {
             ? `<p class="contact-card__email">${escapeHtml(contact.email)}</p>`
             : '';
 
+        const priorityValue = contact.priority || 'medium';
+        const priorityLabel = contactCardPriorityLabel(contact);
+
         card.innerHTML = `
             <article class="contact-card">
                 <div class="contact-card__top">
                     <div class="contact-card__avatar" aria-hidden="true">${escapeHtml(contact.initials || '?')}</div>
                     <div class="contact-card__meta">
-                        <h3 class="contact-card__name">${escapeHtml(contact.name || '')}</h3>
+                        <div class="contact-card__name-row">
+                            <h3 class="contact-card__name">${escapeHtml(contact.name || '')}</h3>
+                            <span class="contact-card__priority" data-priority="${escapeHtml(priorityValue)}" title="Priorité : ${escapeHtml(priorityLabel)}">${escapeHtml(priorityLabel)}</span>
+                        </div>
                         ${companyBlock}
                     </div>
                 </div>
@@ -1006,8 +2699,306 @@ export default function contactsBoard(board) {
         }
     });
 
+    board.addEventListener('click', (event) => {
+        if (blockCardClick || !(event.target instanceof Element)) {
+            return;
+        }
+        const card = event.target.closest('.contacts-board__card');
+        if (!(card instanceof HTMLElement)) {
+            return;
+        }
+        event.preventDefault();
+        openContactDetailModal(card.dataset.contactId, card);
+    });
+
+    board.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') {
+            return;
+        }
+        const card = event.target.closest('.contacts-board__card');
+        if (!(card instanceof HTMLElement)) {
+            return;
+        }
+        event.preventDefault();
+        openContactDetailModal(card.dataset.contactId, card);
+    });
+
+    contactDetailModal?.querySelectorAll('[data-modal-close]').forEach((el) => {
+        el.addEventListener('click', closeContactDetailModal);
+    });
+
+    contactTabsRoot?.addEventListener('click', (event) => {
+        if (!(event.target instanceof Element)) {
+            return;
+        }
+        const tabBtn = event.target.closest('[data-contact-tab]');
+        if (!(tabBtn instanceof HTMLButtonElement)) {
+            return;
+        }
+        activateContactTab(tabBtn.dataset.contactTab || 'overview');
+    });
+
+    contactForm?.addEventListener('input', (event) => {
+        if (!(event.target instanceof HTMLElement)) {
+            return;
+        }
+        if (event.target.matches('[data-custom-field-input]') && event.target.dataset.customFieldId) {
+            markCustomFieldTouched(event.target.dataset.customFieldId);
+        }
+        if (!event.target.matches('[data-contact-live], [data-contact-detail-stage], [name="source"], [name="priority"], [data-custom-field-input]')) {
+            return;
+        }
+        refreshContactPresentation();
+    });
+
+    contactForm?.addEventListener('change', (event) => {
+        if (!(event.target instanceof HTMLElement)) {
+            return;
+        }
+        if (event.target.matches('[data-custom-field-input]') && event.target.dataset.customFieldId) {
+            markCustomFieldTouched(event.target.dataset.customFieldId);
+            refreshContactPresentation();
+        }
+
+        if (event.target.matches('[data-contact-detail-stage], [name="source"], [name="priority"], [data-task-done]')) {
+            const taskRow = event.target.closest('[data-contact-task]');
+            if (taskRow instanceof HTMLElement) {
+                updateContactTaskRowState(taskRow);
+            }
+            refreshContactPresentation();
+        }
+
+        if (event.target instanceof HTMLInputElement && event.target.dataset.customFieldFilePicker) {
+            const file = event.target.files?.[0];
+            const fieldId = event.target.dataset.customFieldFilePicker;
+            if (!file || !fieldId) {
+                return;
+            }
+
+            event.target.disabled = true;
+            uploadCustomFieldDocument(fieldId, file)
+                .catch((error) => {
+                    const message = error instanceof Error && error.message !== 'request_failed'
+                        ? error.message
+                        : 'Téléversement impossible.';
+                    setContactFeedback(message);
+                    event.target.value = '';
+                })
+                .finally(() => {
+                    event.target.disabled = contactSaveBtn instanceof HTMLButtonElement && contactSaveBtn.disabled;
+                });
+        }
+    });
+
+    contactForm?.addEventListener('click', (event) => {
+        if (!(event.target instanceof Element)) {
+            return;
+        }
+        const removeBtn = event.target.closest('[data-contact-custom-field-file-remove]');
+        if (!(removeBtn instanceof HTMLButtonElement) || !removeBtn.dataset.contactCustomFieldFileRemove) {
+            return;
+        }
+        const fieldId = removeBtn.dataset.contactCustomFieldFileRemove;
+        const wrap = contactForm?.querySelector(`[data-contact-custom-field-file="${CSS.escape(fieldId)}"]`);
+        syncDocumentFieldPreview(wrap, '');
+        delete loadedCustomFieldsSnapshot[fieldId];
+        markCustomFieldTouched(fieldId);
+        refreshOverviewCustomFields();
+        refreshContactPresentation();
+    });
+
+    customFieldsManageOpen?.addEventListener('click', openCustomFieldsManageModal);
+
+    customFieldsManageModal?.querySelectorAll('[data-contact-custom-fields-manage-close]').forEach((el) => {
+        el.addEventListener('click', closeCustomFieldsManageModal);
+    });
+
+    customFieldsManageModal?.querySelector('[data-contact-custom-fields-manage-new]')?.addEventListener('click', () => {
+        fillCustomFieldsManageForm(null);
+        getCustomFieldsManageFormElements()?.labelInput?.focus();
+    });
+
+    customFieldsManageModal?.querySelector('[data-contact-custom-fields-manage-type]')?.addEventListener('change', () => {
+        syncCustomFieldsManageOptionsVisibility();
+    });
+
+    customFieldsManageModal?.querySelector('[data-contact-custom-fields-manage-list]')?.addEventListener('click', (event) => {
+        if (!(event.target instanceof Element)) {
+            return;
+        }
+        const pickBtn = event.target.closest('[data-contact-custom-fields-manage-pick]');
+        if (!(pickBtn instanceof HTMLButtonElement) || !pickBtn.dataset.contactCustomFieldsManagePick) {
+            return;
+        }
+        const def = customFieldDefs.find((item) => item.id === pickBtn.dataset.contactCustomFieldsManagePick);
+        if (def) {
+            fillCustomFieldsManageForm(def);
+        }
+    });
+
+    customFieldsManageModal?.querySelector('[data-contact-custom-fields-manage-form]')?.addEventListener('submit', (event) => {
+        event.preventDefault();
+        saveCustomFieldsManageForm();
+    });
+
+    customFieldsManageModal?.querySelector('[data-contact-custom-fields-manage-delete]')?.addEventListener('click', () => {
+        const els = getCustomFieldsManageFormElements();
+        const fieldId = els?.idInput instanceof HTMLInputElement ? els.idInput.value.trim() : '';
+        if (fieldId !== '') {
+            openCustomFieldDeleteModal(fieldId);
+        }
+    });
+
+    customFieldDeleteModal?.querySelectorAll('[data-contact-custom-field-delete-close]').forEach((el) => {
+        el.addEventListener('click', closeCustomFieldDeleteModal);
+    });
+
+    customFieldDeleteModal?.querySelector('[data-contact-custom-field-delete-confirm]')?.addEventListener('click', () => {
+        confirmCustomFieldDelete();
+    });
+
+    contactTaskAdd?.addEventListener('click', () => {
+        if (!(contactTasksList instanceof HTMLElement) || contactTaskAdd.disabled) {
+            return;
+        }
+
+        const row = createContactTaskRow({
+            id: generateContactTaskId(),
+            title: '',
+            due_date: '',
+            assignee_id: 0,
+            done: false,
+            comment: '',
+        }, cachedAssignableUsers);
+
+        if (row) {
+            contactTasksList.append(row);
+            updateContactTasksEmptyState();
+            row.querySelector('[data-task-title]')?.focus();
+            refreshContactPresentation();
+        }
+    });
+
+    contactTasksList?.addEventListener('click', (event) => {
+        if (!(event.target instanceof Element)) {
+            return;
+        }
+        const removeBtn = event.target.closest('[data-task-remove]');
+        if (!(removeBtn instanceof HTMLButtonElement)) {
+            return;
+        }
+        removeBtn.closest('[data-contact-task]')?.remove();
+        updateContactTasksEmptyState();
+        refreshContactPresentation();
+    });
+
+    contactForm?.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        if (!(contactForm instanceof HTMLFormElement) || !(contactSaveBtn instanceof HTMLButtonElement)) {
+            return;
+        }
+        if (contactSaveBtn.disabled) {
+            return;
+        }
+
+        const contactId = contactHiddenId instanceof HTMLInputElement ? contactHiddenId.value.trim() : '';
+        const nameInput = contactForm.querySelector('#contact-detail-name');
+        const companyInput = contactForm.querySelector('#contact-detail-company');
+        const emailInput = contactForm.querySelector('#contact-detail-email');
+        const phoneInput = contactForm.querySelector('#contact-detail-phone');
+        const notesInput = contactForm.querySelector('#contact-detail-notes');
+        const name = nameInput instanceof HTMLInputElement ? nameInput.value.trim() : '';
+
+        if (name === '') {
+            setContactFeedback('Le nom est obligatoire.');
+            nameInput?.focus();
+            activateContactTab('identity');
+            return;
+        }
+
+        setContactFeedback();
+        contactSaveBtn.disabled = true;
+
+        const payload = {
+            contact_id: contactId,
+            name,
+            company: companyInput instanceof HTMLInputElement ? companyInput.value.trim() : '',
+            email: emailInput instanceof HTMLInputElement ? emailInput.value.trim() : '',
+            phone: phoneInput instanceof HTMLInputElement ? phoneInput.value.trim() : '',
+            notes: notesInput instanceof HTMLTextAreaElement ? notesInput.value : '',
+            stage: contactStageSelect instanceof HTMLSelectElement ? contactStageSelect.value : '',
+        };
+
+        contactProfileFieldNames.forEach((fieldName) => {
+            const field = contactForm.querySelector(`[name="${fieldName}"]`);
+            payload[fieldName] = field instanceof HTMLInputElement
+                || field instanceof HTMLTextAreaElement
+                || field instanceof HTMLSelectElement
+                ? field.value
+                : '';
+        });
+
+        payload.tasks = JSON.stringify(collectContactTasks());
+
+        if (customFieldDefs.length > 0) {
+            const allCustomFields = collectCustomFields();
+            const customFieldsPayload = {};
+            customFieldDefs.forEach((def) => {
+                const fieldId = def?.id;
+                if (!fieldId) {
+                    return;
+                }
+                customFieldsPayload[fieldId] = allCustomFields[fieldId] ?? '';
+            });
+            payload.custom_fields = customFieldsPayload;
+            if (touchedCustomFieldIds.size > 0) {
+                payload.custom_fields_touched = JSON.stringify([...touchedCustomFieldIds]);
+            }
+        }
+
+        const activeTab = getActiveContactTab();
+
+        try {
+            const data = await crmRequest('harmony_update_contact', payload);
+
+            if (data.contact) {
+                fillContactForm(data.contact, { preserveTab: true });
+                activateContactTab(activeTab);
+                applyContactToBoard(data.contact);
+                const successMessage = typeof data.message === 'string' && data.message !== ''
+                    ? data.message
+                    : 'Contact enregistré.';
+                setContactFeedback(successMessage, 'success');
+            }
+        } catch (error) {
+            const message = error instanceof Error && error.message
+                ? error.message
+                : 'Enregistrement impossible.';
+            setContactFeedback(message);
+        } finally {
+            if (contactSaveBtn instanceof HTMLButtonElement) {
+                contactSaveBtn.disabled = false;
+            }
+        }
+    });
+
     document.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape' && deleteModal instanceof HTMLElement && !deleteModal.hidden) {
+        if (event.key !== 'Escape') {
+            return;
+        }
+        if (customFieldDeleteModal instanceof HTMLElement && !customFieldDeleteModal.hidden) {
+            closeCustomFieldDeleteModal();
+            return;
+        }
+        if (customFieldsManageModal instanceof HTMLElement && !customFieldsManageModal.hidden) {
+            closeCustomFieldsManageModal();
+            return;
+        }
+        if (contactDetailModal instanceof HTMLElement && !contactDetailModal.hidden) {
+            closeContactDetailModal();
+            return;
+        }
+        if (deleteModal instanceof HTMLElement && !deleteModal.hidden) {
             closeDeleteModal();
         }
     });
@@ -1060,6 +3051,8 @@ export default function contactsBoard(board) {
             addColumnToggle.disabled = false;
         }
     });
+
+    renderCustomFieldMounts();
 
     startBoardSync();
 }
