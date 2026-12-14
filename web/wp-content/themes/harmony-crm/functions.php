@@ -20,6 +20,7 @@ require_once (__DIR__ . '/inc/crm-contact-mbox-index.php');
 require_once (__DIR__ . '/inc/crm-organizations.php');
 require_once (__DIR__ . '/inc/crm-organization-sync.php');
 require_once (__DIR__ . '/inc/crm-agenda.php');
+require_once (__DIR__ . '/inc/crm-tasks.php');
 
 require_once (__DIR__ . '/inc/vendors/vendor/autoload.php');
 

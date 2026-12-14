@@ -7,6 +7,7 @@ const HARMONY_CRM_TEMPLATE_DASHBOARD = 'page-templates/template-dashboard.php';
 const HARMONY_CRM_TEMPLATE_CONTACTS = 'page-templates/template-contacts.php';
 const HARMONY_CRM_TEMPLATE_ORGANIZATIONS = 'page-templates/template-organisations.php';
 const HARMONY_CRM_TEMPLATE_AGENDA = 'page-templates/template-agenda.php';
+const HARMONY_CRM_TEMPLATE_TASKS = 'page-templates/template-taches.php';
 
 /**
  * Page publiée qui utilise un template de page donné.
@@ -115,6 +116,25 @@ function harmony_crm_get_agenda_page_url(): string
     }
 
     return home_url('/agenda/');
+}
+
+/**
+ * URL de la page tâches.
+ */
+function harmony_crm_get_tasks_page_url(): string
+{
+    $url = harmony_crm_get_page_url_by_template(HARMONY_CRM_TEMPLATE_TASKS);
+
+    if ($url !== '') {
+        return $url;
+    }
+
+    $page = get_page_by_path('taches');
+    if ($page instanceof WP_Post && $page->post_status === 'publish') {
+        return (string) get_permalink($page);
+    }
+
+    return home_url('/taches/');
 }
 
 /**

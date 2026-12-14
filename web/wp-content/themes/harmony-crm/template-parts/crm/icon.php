@@ -10,6 +10,7 @@ $paths = [
     'organizations'  => 'M4 21V10l8-4 8 4v11M8 21v-5h8v5M10 14h4',
     'contacts'  => 'M16 11a4 4 0 1 0-8 0 4 4 0 0 0 8 0ZM5 20v-.8c0-2.8 3.1-4.7 7-4.7s7 1.9 7 4.7V20H5Z',
     'calendar'  => 'M8 3v3M16 3v3M5 9h14M6 6h12a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Z',
+    'tasks'     => 'M9 6h11M9 12h11M9 18h11M5 6h.01M5 12h.01M5 18h.01',
     'reports'   => 'M6 19V11M12 19V5M18 19v-8',
 ];
 

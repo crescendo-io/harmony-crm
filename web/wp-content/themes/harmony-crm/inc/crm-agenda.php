@@ -122,6 +122,52 @@ function harmony_crm_collect_agenda_tasks(bool $mine_only = false, ?string $from
         }
     }
 
+    if (function_exists('harmony_crm_get_standalone_tasks_formatted')) {
+        foreach (harmony_crm_get_standalone_tasks_formatted() as $task) {
+            if (!is_array($task)) {
+                continue;
+            }
+
+            $due_date = trim((string) ($task['due_date'] ?? ''));
+            if ($due_date === '') {
+                continue;
+            }
+
+            $due_dt = date_create_from_format('Y-m-d', $due_date);
+            if (!$due_dt instanceof DateTimeInterface) {
+                continue;
+            }
+
+            if ($range !== null) {
+                $due_ymd = $due_dt->format('Y-m-d');
+                if ($due_ymd < $range['from'] || $due_ymd > $range['to']) {
+                    continue;
+                }
+            }
+
+            $assignee_id = (int) ($task['assignee_id'] ?? 0);
+            if ($mine_only && $user_id > 0 && $assignee_id !== $user_id) {
+                continue;
+            }
+
+            $items[] = [
+                'id'                    => (string) ($task['id'] ?? ''),
+                'title'                 => (string) ($task['title'] ?? ''),
+                'due_date'              => $due_date,
+                'due_date_display'      => (string) ($task['due_date_display'] ?? ''),
+                'assignee_id'           => $assignee_id,
+                'assignee_name'         => (string) ($task['assignee_name'] ?? ''),
+                'done'                  => !empty($task['done']),
+                'comment'               => (string) ($task['comment'] ?? ''),
+                'contact_id'            => '',
+                'contact_name'          => '',
+                'contact_company'       => '',
+                'contact_stage'         => '',
+                'contact_stage_label'   => '',
+            ];
+        }
+    }
+
     usort($items, static function (array $a, array $b): int {
         $cmp = strcmp((string) ($a['due_date'] ?? ''), (string) ($b['due_date'] ?? ''));
         if ($cmp !== 0) {

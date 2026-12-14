@@ -26,6 +26,11 @@ function harmony_crm_get_app_nav_items(): array
             'icon'  => 'contacts',
         ],
         [
+            'slug'  => 'taches',
+            'label' => __('Tâches', 'default'),
+            'icon'  => 'tasks',
+        ],
+        [
             'slug'  => 'agenda',
             'label' => __('Agenda', 'default'),
             'icon'  => 'calendar',
@@ -59,6 +64,10 @@ function harmony_crm_get_app_nav_url(string $slug): string
         return harmony_crm_get_agenda_page_url();
     }
 
+    if ($slug === 'taches') {
+        return harmony_crm_get_tasks_page_url();
+    }
+
     $page = get_page_by_path($slug);
     if ($page instanceof WP_Post && $page->post_status === 'publish') {
         return (string) get_permalink($page);
@@ -86,6 +95,10 @@ function harmony_crm_is_app_nav_active(string $slug): bool
 
     if ($slug === 'agenda') {
         return is_page_template(HARMONY_CRM_TEMPLATE_AGENDA) || is_page('agenda');
+    }
+
+    if ($slug === 'taches') {
+        return is_page_template(HARMONY_CRM_TEMPLATE_TASKS) || is_page('taches');
     }
 
     return is_page($slug);

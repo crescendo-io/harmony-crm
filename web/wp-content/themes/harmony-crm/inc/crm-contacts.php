@@ -6,6 +6,7 @@ const HARMONY_CRM_CONTACT_POST_TYPE = 'harmony_contact';
 const HARMONY_CRM_PIPELINE_OPTION = 'harmony_crm_pipeline_stages';
 const HARMONY_CRM_BOARD_REVISION_OPTION = 'harmony_crm_board_revision';
 const HARMONY_CRM_DEMO_STAGES_OPTION = 'harmony_crm_demo_stage_overrides';
+const HARMONY_CRM_DEMO_TASKS_OPTION = 'harmony_crm_demo_contact_tasks';
 const HARMONY_CRM_SEED_CONTACT_COUNT = 2000;
 const HARMONY_CRM_BOARD_COLUMN_PAGE_SIZE = 40;
 const HARMONY_CRM_BOARD_LAZY_SYNC_THRESHOLD = 150;
@@ -127,6 +128,62 @@ function harmony_crm_set_demo_contact_stage(string $contact_id, string $stage): 
 function harmony_crm_is_demo_contact_id(string $contact_id): bool
 {
     return (bool) preg_match('/^demo-\d+$/', $contact_id);
+}
+
+/**
+ * Tâches brutes d’un contact de démonstration (stockage ou défaut embarqué).
+ *
+ * @return array<int, array<string, mixed>>
+ */
+function harmony_crm_get_demo_contact_tasks_raw(string $contact_id): array
+{
+    $base = [];
+    foreach (harmony_crm_get_demo_contacts() as $contact) {
+        if ((string) ($contact['id'] ?? '') !== $contact_id) {
+            continue;
+        }
+        $tasks = $contact['tasks'] ?? [];
+        $base = is_array($tasks) ? $tasks : [];
+        break;
+    }
+
+    $storage = get_option(HARMONY_CRM_DEMO_TASKS_OPTION, []);
+    if (!is_array($storage)) {
+        return $base;
+    }
+
+    $stored = $storage[$contact_id] ?? null;
+    if (!is_array($stored)) {
+        return $base;
+    }
+
+    return $stored;
+}
+
+/**
+ * @param array<int, array<string, mixed>> $tasks
+ */
+function harmony_crm_save_demo_contact_tasks(string $contact_id, array $tasks): void
+{
+    if (!harmony_crm_is_demo_contact_id($contact_id)) {
+        return;
+    }
+
+    $storage = get_option(HARMONY_CRM_DEMO_TASKS_OPTION, []);
+    if (!is_array($storage)) {
+        $storage = [];
+    }
+
+    $to_store = [];
+    foreach ($tasks as $task) {
+        if (!is_array($task)) {
+            continue;
+        }
+        $to_store[] = harmony_crm_normalize_contact_task($task);
+    }
+
+    $storage[$contact_id] = $to_store;
+    update_option(HARMONY_CRM_DEMO_TASKS_OPTION, $storage, false);
 }
 
 /**
@@ -1081,7 +1138,7 @@ function harmony_crm_get_contact_detail(string $contact_id): ?array
         foreach (harmony_crm_get_demo_contacts() as $contact) {
             if ((string) $contact['id'] === $contact_id) {
                 $formatted = harmony_crm_format_contact_detail($contact);
-                $demo_tasks = isset($contact['tasks']) && is_array($contact['tasks']) ? $contact['tasks'] : [];
+                $demo_tasks = harmony_crm_get_demo_contact_tasks_raw($contact_id);
                 $formatted = harmony_crm_append_contact_tasks_to_detail($formatted, $demo_tasks);
                 $formatted['is_demo'] = true;
                 $formatted['stages'] = harmony_crm_get_contact_pipeline_stages();

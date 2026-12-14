@@ -1720,6 +1720,11 @@ body.crm-modal-open {
         cursor: not-allowed;
         background: var(--color-surface-muted);
     }
+
+    // Le reset global colore les champs :invalid — on garde le fond CRM neutre.
+    &:invalid {
+        background-color: var(--color-surface);
+    }
 }
 
 .crm-field__select {
@@ -1738,6 +1743,10 @@ body.crm-modal-open {
 
     &.crm-field__select--empty {
         color: var(--color-text-placeholder);
+    }
+
+    &:invalid {
+        background-color: var(--color-surface);
     }
 }
 
