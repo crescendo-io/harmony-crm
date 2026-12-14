@@ -5,6 +5,7 @@ declare(strict_types=1);
 const HARMONY_CRM_TEMPLATE_LOGIN = 'page-templates/template-login.php';
 const HARMONY_CRM_TEMPLATE_DASHBOARD = 'page-templates/template-dashboard.php';
 const HARMONY_CRM_TEMPLATE_CONTACTS = 'page-templates/template-contacts.php';
+const HARMONY_CRM_TEMPLATE_ORGANIZATIONS = 'page-templates/template-organisations.php';
 
 /**
  * Page publiée qui utilise un template de page donné.
@@ -75,6 +76,25 @@ function harmony_crm_get_contacts_page_url(): string
     }
 
     return harmony_crm_get_dashboard_page_url();
+}
+
+/**
+ * URL de la page organisations (entreprises).
+ */
+function harmony_crm_get_organizations_page_url(): string
+{
+    $url = harmony_crm_get_page_url_by_template(HARMONY_CRM_TEMPLATE_ORGANIZATIONS);
+
+    if ($url !== '') {
+        return $url;
+    }
+
+    $page = get_page_by_path('organisations');
+    if ($page instanceof WP_Post && $page->post_status === 'publish') {
+        return (string) get_permalink($page);
+    }
+
+    return home_url('/organisations/');
 }
 
 /**

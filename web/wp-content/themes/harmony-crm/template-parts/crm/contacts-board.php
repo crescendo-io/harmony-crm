@@ -13,6 +13,7 @@ $board_uses_demo_contacts = harmony_crm_board_uses_demo_contacts();
 $can_manage_custom_fields = current_user_can('manage_options');
 $custom_field_types = harmony_crm_contact_custom_field_types();
 $custom_field_tabs = harmony_crm_contact_custom_field_tabs();
+$mbox_max_upload_bytes = wp_max_upload_size();
 
 $render_contact_custom_fields_group = static function (string $tab, string $modifier_class = '') : void {
     $modifier_class = trim($modifier_class);
@@ -49,6 +50,15 @@ $render_contact_custom_fields_group = static function (string $tab, string $modi
                 data-contact-custom-fields-manage-open
             >
                 <?php esc_html_e('Gestion des champs', 'default'); ?>
+            </button>
+        <?php endif; ?>
+        <?php if (current_user_can('edit_posts')) : ?>
+            <button
+                type="button"
+                class="contacts-board__mbox-import crm-modal__btn crm-modal__btn--ghost"
+                data-contact-mbox-import-open
+            >
+                <?php esc_html_e('Importer Gmail (.mbox)', 'default'); ?>
             </button>
         <?php endif; ?>
         <button class="contacts-board__cta" type="button" disabled>
@@ -89,6 +99,7 @@ $render_contact_custom_fields_group = static function (string $tab, string $modi
     data-column-page-size="<?php echo esc_attr((string) $board_column_page_size); ?>"
     data-lazy-sync="<?php echo $board_lazy_sync ? '1' : '0'; ?>"
     data-lazy-loading-label="<?php esc_attr_e('Chargement…', 'default'); ?>"
+    data-mbox-max-upload-bytes="<?php echo esc_attr((string) $mbox_max_upload_bytes); ?>"
     role="region"
     aria-label="<?php esc_attr_e('Pipeline des contacts', 'default'); ?>"
 >
@@ -267,6 +278,9 @@ $contact_priorities = harmony_crm_get_contact_priorities();
             <button type="button" class="contact-tabs__tab" role="tab" aria-selected="false" data-contact-tab="notes" id="contact-tab-notes">
                 <?php esc_html_e('Notes', 'default'); ?>
             </button>
+            <button type="button" class="contact-tabs__tab" role="tab" aria-selected="false" data-contact-tab="exchanges" id="contact-tab-exchanges">
+                <?php esc_html_e('Historique des échanges', 'default'); ?>
+            </button>
         </div>
 
         <form class="contact-detail-form" data-contact-detail-form novalidate>
@@ -428,6 +442,19 @@ $contact_priorities = harmony_crm_get_contact_priorities();
                     </p>
                     <?php $render_contact_custom_fields_group('notes'); ?>
                 </section>
+
+                <section class="contact-tab-panel" role="tabpanel" aria-labelledby="contact-tab-exchanges" data-contact-tab-panel="exchanges" hidden>
+                    <div class="contact-mail-exchanges" data-contact-mail-exchanges>
+                        <p class="contact-mail-exchanges__intro">
+                            <?php esc_html_e('Conversations e-mail issues de votre import Gmail (.mbox). Seuls les fils où vous et le contact avez tous deux envoyé au moins un message sont affichés.', 'default'); ?>
+                        </p>
+                        <p class="contact-mail-exchanges__status" data-contact-mail-exchanges-status hidden></p>
+                        <p class="contact-mail-exchanges__empty" data-contact-mail-exchanges-empty hidden>
+                            <?php esc_html_e('Aucun échange bilatéral trouvé pour ce contact. Importez ou réimportez une archive .mbox pour alimenter l’historique.', 'default'); ?>
+                        </p>
+                        <div class="contact-mail-exchanges__list" data-contact-mail-exchanges-list></div>
+                    </div>
+                </section>
             </div>
 
             <footer class="contact-drawer__footer">
@@ -579,6 +606,69 @@ $contact_priorities = harmony_crm_get_contact_priorities();
         </div>
         </div>
     </aside>
+</div>
+
+<div class="crm-modal" data-contact-mbox-import-modal hidden>
+    <div class="crm-modal__backdrop" data-contact-mbox-import-close tabindex="-1" aria-hidden="true"></div>
+    <div
+        class="crm-modal__dialog contacts-mbox-import"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="contact-mbox-import-title"
+    >
+        <h2 class="crm-modal__title" id="contact-mbox-import-title">
+            <?php esc_html_e('Importer des contacts depuis Gmail', 'default'); ?>
+        </h2>
+        <p class="crm-modal__text">
+            <?php esc_html_e('Choisissez un fichier .mbox issu de Google Takeout (service Mail). Les adresses e-mail trouvées dans vos messages (expéditeurs et destinataires) seront converties en contacts. Les doublons déjà en base sont ignorés.', 'default'); ?>
+            <?php if ($mbox_max_upload_bytes > 0) : ?>
+                <?php
+                printf(
+                    ' %s',
+                    esc_html(
+                        sprintf(
+                            /* translators: %s: maximum upload size */
+                            __('Taille maximale d’envoi : %s.', 'default'),
+                            size_format($mbox_max_upload_bytes)
+                        )
+                    )
+                );
+                ?>
+            <?php endif; ?>
+        </p>
+        <p class="contact-detail-modal__feedback" data-contact-mbox-import-feedback hidden role="alert"></p>
+        <form class="contacts-mbox-import__form" data-contact-mbox-import-form novalidate>
+            <p class="crm-field crm-field--full">
+                <label class="crm-field__label" for="contact-mbox-import-file"><?php esc_html_e('Archive .mbox', 'default'); ?></label>
+                <input
+                    class="crm-field__input contacts-mbox-import__file"
+                    type="file"
+                    id="contact-mbox-import-file"
+                    name="mbox"
+                    accept=".mbox"
+                    required
+                    data-contact-mbox-import-file
+                >
+            </p>
+            <p class="crm-field crm-field--full">
+                <label class="crm-field__label" for="contact-mbox-import-stage"><?php esc_html_e('Colonne du pipeline', 'default'); ?></label>
+                <select class="crm-field__input crm-field__select" id="contact-mbox-import-stage" name="stage" data-contact-mbox-import-stage>
+                    <?php foreach ($stages as $stage_slug => $stage_label) : ?>
+                        <option value="<?php echo esc_attr($stage_slug); ?>"><?php echo esc_html($stage_label); ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </p>
+            <div class="crm-modal__actions">
+                <button type="button" class="crm-modal__btn crm-modal__btn--ghost" data-contact-mbox-import-close>
+                    <?php esc_html_e('Annuler', 'default'); ?>
+                </button>
+                <span class="crm-modal__actions-spacer" aria-hidden="true"></span>
+                <button type="submit" class="crm-modal__btn crm-modal__btn--primary" data-contact-mbox-import-submit>
+                    <?php esc_html_e('Lancer l’import', 'default'); ?>
+                </button>
+            </div>
+        </form>
+    </div>
 </div>
 
 <div class="crm-modal" data-contact-custom-field-delete-modal hidden>

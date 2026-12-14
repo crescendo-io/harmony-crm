@@ -16,9 +16,9 @@ function harmony_crm_get_app_nav_items(): array
             'icon'  => 'dashboard',
         ],
         [
-            'slug'  => 'dossiers',
-            'label' => __('Dossiers', 'default'),
-            'icon'  => 'folder',
+            'slug'  => 'organisations',
+            'label' => __('Organisations', 'default'),
+            'icon'  => 'organizations',
         ],
         [
             'slug'  => 'contacts',
@@ -48,6 +48,13 @@ function harmony_crm_get_app_nav_url(string $slug): string
         return $url !== admin_url() ? $url : home_url('/dashboard/');
     }
 
+    if ($slug === 'organisations') {
+        $url = harmony_crm_get_organizations_page_url();
+        if ($url !== '' && $url !== admin_url()) {
+            return $url;
+        }
+    }
+
     $page = get_page_by_path($slug);
     if ($page instanceof WP_Post && $page->post_status === 'publish') {
         return (string) get_permalink($page);
@@ -67,6 +74,10 @@ function harmony_crm_is_app_nav_active(string $slug): bool
 
     if ($slug === 'contacts') {
         return is_page_template('page-templates/template-contacts.php') || is_page('contacts');
+    }
+
+    if ($slug === 'organisations') {
+        return is_page_template(HARMONY_CRM_TEMPLATE_ORGANIZATIONS) || is_page('organisations');
     }
 
     return is_page($slug);

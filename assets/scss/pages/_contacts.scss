@@ -979,6 +979,90 @@ body.crm-modal-open {
     }
 }
 
+.contact-mail-exchanges__intro {
+    margin: 0 0 1.2rem;
+    font-size: 1.4rem;
+    line-height: 1.55;
+    color: var(--color-text-secondary);
+}
+
+.contact-mail-exchanges__status {
+    margin: 0 0 1rem;
+    font-size: 1.4rem;
+    color: var(--color-text-secondary);
+}
+
+.contact-mail-exchanges__empty {
+    margin: 0;
+    padding: 2rem 1.2rem;
+    font-size: 1.4rem;
+    line-height: 1.55;
+    text-align: center;
+    color: var(--color-text-secondary);
+    border-radius: var(--radius-md);
+    background: var(--color-surface-muted);
+    border: 1px dashed var(--color-border);
+}
+
+.contact-mail-exchanges__list {
+    display: flex;
+    flex-direction: column;
+    gap: 1.2rem;
+}
+
+.contact-mail-thread {
+    padding: 1.2rem 1.4rem;
+    border-radius: var(--radius-md);
+    background: var(--color-surface-muted);
+    border: 1px solid var(--color-border);
+}
+
+.contact-mail-thread__subject {
+    margin: 0;
+    font-size: 1.5rem;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--color-text-primary);
+}
+
+.contact-mail-thread__meta {
+    margin: 0.35rem 0 0.9rem;
+    font-size: 1.25rem;
+    color: var(--color-text-secondary);
+}
+
+.contact-mail-thread__messages {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+}
+
+.contact-mail-thread__message {
+    padding: 0.65rem 0.85rem;
+    border-radius: var(--radius-sm);
+    font-size: 1.3rem;
+    border: 1px solid var(--color-border);
+    background: var(--color-surface);
+
+    &--in {
+        border-left: 3px solid var(--color-border-strong);
+    }
+
+    &--out {
+        border-left: 3px solid #4f46e5;
+        background: #f8f7ff;
+    }
+}
+
+.contact-mail-thread__message-head {
+    margin: 0;
+    font-size: 1.25rem;
+    color: var(--color-text-secondary);
+}
+
 .contact-tab-panel[data-contact-tab-panel='notes']:not([hidden]) {
     display: flex;
     flex-direction: column;
@@ -1078,6 +1162,12 @@ body.crm-modal-open {
         border-color: #abefc6;
     }
 
+    &--muted {
+        color: var(--color-text-secondary);
+        background: var(--color-surface-muted);
+        border-color: var(--color-border);
+    }
+
     &--success.contact-detail-modal__feedback--enter {
         animation: crm-contact-feedback-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
     }
@@ -1154,6 +1244,28 @@ body.crm-modal-open {
     font-weight: 700;
     letter-spacing: 0.02em;
     color: var(--color-text-secondary);
+}
+
+.contacts-mbox-import__form {
+    margin: 0;
+}
+
+.contacts-mbox-import__file {
+    padding: 0.85rem 1rem;
+    cursor: pointer;
+
+    &::file-selector-button {
+        margin-right: 1rem;
+        padding: 0.55rem 1.1rem;
+        border: 1px solid var(--color-border);
+        border-radius: 999px;
+        font-family: inherit;
+        font-size: 1.3rem;
+        font-weight: 600;
+        color: var(--color-text-primary);
+        cursor: pointer;
+        background: var(--color-surface-muted);
+    }
 }
 
 .contacts-board__fields-manage {

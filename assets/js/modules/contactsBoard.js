@@ -331,7 +331,33 @@ export default function contactsBoard(board) {
             body,
         });
 
-        const payload = await response.json();
+        const raw = await response.text();
+        let payload;
+        try {
+            payload = JSON.parse(raw);
+        } catch {
+            if (response.status === 413) {
+                throw new Error(
+                    'Fichier trop volumineux pour le serveur. Réduisez l’export Gmail ou augmentez la limite d’upload (nginx / PHP).',
+                );
+            }
+            if (response.status === 403 || response.status === 401) {
+                throw new Error('Session expirée ou accès refusé. Rechargez la page et réessayez.');
+            }
+            if (response.status >= 502) {
+                throw new Error(
+                    'Le serveur a mis trop de temps ou est indisponible. L’import par lots devrait limiter ce cas — réessayez.',
+                );
+            }
+            const compact = raw.replace(/\s+/g, ' ').trim();
+            if (compact.startsWith('<')) {
+                throw new Error(
+                    'Le serveur a renvoyé une page HTML au lieu d’une réponse JSON (souvent erreur PHP, 413 ou timeout). Consultez les logs serveur.',
+                );
+            }
+            throw new Error('Réponse serveur invalide.');
+        }
+
         if (!payload.success) {
             throw new Error(payload.data?.message || 'request_failed');
         }
@@ -805,6 +831,9 @@ export default function contactsBoard(board) {
     const contactSaveBtn = contactDetailModal?.querySelector('[data-contact-detail-save]');
     const contactHiddenId = contactDetailModal?.querySelector('[data-contact-detail-id]');
     const contactTabsRoot = contactDetailModal?.querySelector('[data-contact-tabs]');
+    const mailExchangesList = contactDetailModal?.querySelector('[data-contact-mail-exchanges-list]');
+    const mailExchangesEmpty = contactDetailModal?.querySelector('[data-contact-mail-exchanges-empty]');
+    const mailExchangesStatus = contactDetailModal?.querySelector('[data-contact-mail-exchanges-status]');
     const contactHeroName = contactDetailModal?.querySelector('[data-contact-hero-name]');
     const contactHeroAvatar = contactDetailModal?.querySelector('[data-contact-detail-avatar]');
     const contactHeroJob = contactDetailModal?.querySelector('[data-contact-hero-job]');
@@ -842,10 +871,17 @@ export default function contactsBoard(board) {
     let lastContactModalFocus = null;
     let contactLoadToken = 0;
     let contactFeedbackTimer = null;
+    let mailExchangesLoadToken = 0;
+    let mailExchangesLoadedForId = '';
 
     const customFieldDeleteModal = document.querySelector('[data-contact-custom-field-delete-modal]');
     const customFieldsManageModal = document.querySelector('[data-contact-custom-fields-manage-modal]');
     const customFieldsManageOpen = document.querySelector('[data-contact-custom-fields-manage-open]');
+    const mboxImportModal = document.querySelector('[data-contact-mbox-import-modal]');
+    const mboxImportOpen = document.querySelector('[data-contact-mbox-import-open]');
+    const mboxImportForm = mboxImportModal?.querySelector('[data-contact-mbox-import-form]');
+    const mboxImportFeedback = mboxImportModal?.querySelector('[data-contact-mbox-import-feedback]');
+    const mboxImportSubmit = mboxImportModal?.querySelector('[data-contact-mbox-import-submit]');
     const canManageCustomFields = board.dataset.customFieldsAdmin === '1';
     let pendingCustomFieldDeleteId = null;
     let selectedCustomFieldManageId = null;
@@ -924,8 +960,46 @@ export default function contactsBoard(board) {
         const open = (deleteModal instanceof HTMLElement && !deleteModal.hidden)
             || (contactDetailModal instanceof HTMLElement && !contactDetailModal.hidden)
             || (customFieldDeleteModal instanceof HTMLElement && !customFieldDeleteModal.hidden)
-            || (customFieldsManageModal instanceof HTMLElement && !customFieldsManageModal.hidden);
+            || (customFieldsManageModal instanceof HTMLElement && !customFieldsManageModal.hidden)
+            || (mboxImportModal instanceof HTMLElement && !mboxImportModal.hidden);
         document.body.classList.toggle('crm-modal-open', open);
+    };
+
+    const setMboxImportFeedback = (message = '', variant = 'error') => {
+        if (!(mboxImportFeedback instanceof HTMLElement)) {
+            return;
+        }
+        if (!message) {
+            mboxImportFeedback.hidden = true;
+            mboxImportFeedback.textContent = '';
+            mboxImportFeedback.classList.remove('contact-detail-modal__feedback--success');
+            mboxImportFeedback.classList.remove('contact-detail-modal__feedback--muted');
+            return;
+        }
+        mboxImportFeedback.hidden = false;
+        mboxImportFeedback.textContent = message;
+        mboxImportFeedback.classList.toggle('contact-detail-modal__feedback--success', variant === 'success');
+        mboxImportFeedback.classList.toggle('contact-detail-modal__feedback--muted', variant === 'info');
+    };
+
+    const openMboxImportModal = () => {
+        if (!(mboxImportModal instanceof HTMLElement)) {
+            return;
+        }
+        setMboxImportFeedback();
+        mboxImportForm?.reset();
+        openCrmModal(mboxImportModal, {
+            onOpened: () => mboxImportModal.querySelector('[data-contact-mbox-import-file]')?.focus(),
+        });
+    };
+
+    const closeMboxImportModal = () => {
+        if (!(mboxImportModal instanceof HTMLElement)) {
+            return;
+        }
+        closeCrmModal(mboxImportModal, {
+            onClosed: () => setMboxImportFeedback(),
+        });
     };
 
     const closeDeleteModal = () => {
@@ -1131,6 +1205,123 @@ export default function contactsBoard(board) {
         link.href = href;
     };
 
+    const resetMailExchangesPanel = () => {
+        mailExchangesLoadedForId = '';
+        if (mailExchangesList instanceof HTMLElement) {
+            mailExchangesList.innerHTML = '';
+        }
+        if (mailExchangesEmpty instanceof HTMLElement) {
+            mailExchangesEmpty.hidden = true;
+        }
+        if (mailExchangesStatus instanceof HTMLElement) {
+            mailExchangesStatus.hidden = true;
+            mailExchangesStatus.textContent = '';
+        }
+    };
+
+    const renderMailExchangeThreads = (threads) => {
+        if (!(mailExchangesList instanceof HTMLElement)) {
+            return;
+        }
+        mailExchangesList.innerHTML = '';
+        if (!Array.isArray(threads) || threads.length === 0) {
+            if (mailExchangesEmpty instanceof HTMLElement) {
+                mailExchangesEmpty.hidden = false;
+            }
+            return;
+        }
+        if (mailExchangesEmpty instanceof HTMLElement) {
+            mailExchangesEmpty.hidden = true;
+        }
+
+        threads.forEach((thread) => {
+            const article = document.createElement('article');
+            article.className = 'contact-mail-thread';
+
+            const subject = document.createElement('h3');
+            subject.className = 'contact-mail-thread__subject';
+            subject.textContent = thread.subject || '(sans objet)';
+
+            const meta = document.createElement('p');
+            meta.className = 'contact-mail-thread__meta';
+            meta.textContent = [
+                thread.last_date_display,
+                thread.message_count ? `${thread.message_count} message(s)` : '',
+            ].filter(Boolean).join(' · ');
+
+            const list = document.createElement('ol');
+            list.className = 'contact-mail-thread__messages';
+
+            (thread.messages || []).forEach((message) => {
+                const item = document.createElement('li');
+                item.className = 'contact-mail-thread__message';
+                item.classList.toggle(
+                    'contact-mail-thread__message--out',
+                    message.direction === 'out',
+                );
+                item.classList.toggle(
+                    'contact-mail-thread__message--in',
+                    message.direction !== 'out',
+                );
+
+                const head = document.createElement('p');
+                head.className = 'contact-mail-thread__message-head';
+                const who = message.direction === 'out' ? 'Vous' : (message.from || 'Contact');
+                head.textContent = `${who} · ${message.date_display || ''}`;
+
+                item.appendChild(head);
+                list.appendChild(item);
+            });
+
+            article.appendChild(subject);
+            article.appendChild(meta);
+            article.appendChild(list);
+            mailExchangesList.appendChild(article);
+        });
+    };
+
+    const loadContactMailExchanges = async (contactId) => {
+        const id = String(contactId || '').trim();
+        if (id === '' || id.startsWith('demo-')) {
+            resetMailExchangesPanel();
+            if (mailExchangesEmpty instanceof HTMLElement) {
+                mailExchangesEmpty.hidden = false;
+            }
+            return;
+        }
+        if (id === mailExchangesLoadedForId && mailExchangesList instanceof HTMLElement && mailExchangesList.childElementCount > 0) {
+            return;
+        }
+
+        const token = ++mailExchangesLoadToken;
+        if (mailExchangesStatus instanceof HTMLElement) {
+            mailExchangesStatus.hidden = false;
+            mailExchangesStatus.textContent = 'Chargement des échanges…';
+        }
+        if (mailExchangesEmpty instanceof HTMLElement) {
+            mailExchangesEmpty.hidden = true;
+        }
+
+        try {
+            const data = await crmRequest('harmony_get_contact_mail_exchanges', { contact_id: id });
+            if (token !== mailExchangesLoadToken) {
+                return;
+            }
+            mailExchangesLoadedForId = id;
+            if (mailExchangesStatus instanceof HTMLElement) {
+                mailExchangesStatus.hidden = true;
+            }
+            renderMailExchangeThreads(data.threads);
+        } catch {
+            if (token !== mailExchangesLoadToken) {
+                return;
+            }
+            if (mailExchangesStatus instanceof HTMLElement) {
+                mailExchangesStatus.textContent = 'Impossible de charger l’historique des échanges.';
+            }
+        }
+    };
+
     const activateContactTab = (tabId) => {
         if (!contactDetailModal) {
             return;
@@ -1150,6 +1341,10 @@ export default function contactsBoard(board) {
             }
             panel.hidden = panel.dataset.contactTabPanel !== safeId;
         });
+
+        if (safeId === 'exchanges' && contactHiddenId instanceof HTMLInputElement) {
+            loadContactMailExchanges(contactHiddenId.value);
+        }
     };
 
     const syncHeroAvatarTint = (contact) => {
@@ -1628,6 +1823,7 @@ export default function contactsBoard(board) {
             contactHeroUpdated.textContent = '';
         }
         activateContactTab('overview');
+        resetMailExchangesPanel();
 
         try {
             const data = await crmRequest('harmony_get_contact', { contact_id: id });
@@ -3134,6 +3330,101 @@ export default function contactsBoard(board) {
 
     customFieldsManageOpen?.addEventListener('click', openCustomFieldsManageModal);
 
+    mboxImportOpen?.addEventListener('click', openMboxImportModal);
+
+    mboxImportModal?.querySelectorAll('[data-contact-mbox-import-close]').forEach((el) => {
+        el.addEventListener('click', closeMboxImportModal);
+    });
+
+    mboxImportForm?.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        if (!(mboxImportForm instanceof HTMLFormElement)) {
+            return;
+        }
+
+        const fileInput = mboxImportForm.querySelector('[data-contact-mbox-import-file]');
+        const stageSelect = mboxImportForm.querySelector('[data-contact-mbox-import-stage]');
+        const file = fileInput instanceof HTMLInputElement ? fileInput.files?.[0] : null;
+        const stage = stageSelect instanceof HTMLSelectElement ? stageSelect.value : '';
+
+        if (!(file instanceof File)) {
+            setMboxImportFeedback('Choisissez un fichier .mbox.');
+            return;
+        }
+
+        const mboxMaxUploadBytes = parseInt(board.dataset.mboxMaxUploadBytes || '0', 10);
+        if (mboxMaxUploadBytes > 0 && file.size > mboxMaxUploadBytes) {
+            const formatMboxByteSize = (bytes) => {
+                const units = ['o', 'Ko', 'Mo', 'Go'];
+                let size = bytes;
+                let unitIndex = 0;
+                while (size >= 1024 && unitIndex < units.length - 1) {
+                    size /= 1024;
+                    unitIndex += 1;
+                }
+                const rounded = unitIndex === 0 ? Math.round(size) : Math.round(size * 10) / 10;
+                return `${rounded} ${units[unitIndex]}`;
+            };
+            setMboxImportFeedback(
+                `Fichier trop lourd (${formatMboxByteSize(file.size)}). Limite actuelle du serveur : ${formatMboxByteSize(mboxMaxUploadBytes)}. Après mise à jour Docker (nginx + PHP), rechargez la page.`,
+            );
+            return;
+        }
+
+        setMboxImportFeedback();
+        if (mboxImportSubmit instanceof HTMLButtonElement) {
+            mboxImportSubmit.disabled = true;
+        }
+
+        try {
+            let data = await crmRequest('harmony_import_contacts_mbox', {
+                mbox: file,
+                stage,
+            });
+
+            while (data && data.done === false && typeof data.import_id === 'string' && data.import_id !== '') {
+                const progress = typeof data.progress === 'string' && data.progress !== ''
+                    ? data.progress
+                    : 'Import en cours…';
+                setMboxImportFeedback(progress, 'info');
+
+                // eslint-disable-next-line no-await-in-loop
+                data = await crmRequest('harmony_import_contacts_mbox', {
+                    import_id: data.import_id,
+                });
+            }
+
+            const stats = data.stats && typeof data.stats === 'object' ? data.stats : {};
+            const msg = typeof data.message === 'string' && data.message !== ''
+                ? data.message
+                : `${stats.created ?? 0} contact(s) créé(s).`;
+            const detail = typeof stats.messages === 'number' && stats.messages > 0
+                ? ` ${stats.messages} message(s) analysé(s), ${stats.addresses ?? 0} adresse(s) distincte(s).`
+                : '';
+
+            setMboxImportFeedback(`${msg}${detail}`, 'success');
+
+            if (data.revision !== undefined) {
+                adoptRevision(data.revision);
+            }
+
+            if ((stats.created ?? 0) > 0) {
+                window.setTimeout(() => {
+                    window.location.reload();
+                }, 1200);
+            }
+        } catch (error) {
+            const message = error instanceof Error && error.message !== 'request_failed'
+                ? error.message
+                : 'Import impossible.';
+            setMboxImportFeedback(message);
+        } finally {
+            if (mboxImportSubmit instanceof HTMLButtonElement) {
+                mboxImportSubmit.disabled = false;
+            }
+        }
+    });
+
     customFieldsManageModal?.querySelectorAll('[data-contact-custom-fields-manage-close]').forEach((el) => {
         el.addEventListener('click', closeCustomFieldsManageModal);
     });
@@ -3313,6 +3604,10 @@ export default function contactsBoard(board) {
         }
         if (customFieldDeleteModal instanceof HTMLElement && !customFieldDeleteModal.hidden) {
             closeCustomFieldDeleteModal();
+            return;
+        }
+        if (mboxImportModal instanceof HTMLElement && !mboxImportModal.hidden) {
+            closeMboxImportModal();
             return;
         }
         if (customFieldsManageModal instanceof HTMLElement && !customFieldsManageModal.hidden) {

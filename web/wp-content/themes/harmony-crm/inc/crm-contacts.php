@@ -538,6 +538,7 @@ function harmony_crm_get_contact_sources(): array
         'linkedin'      => __('LinkedIn', 'default'),
         'appel_entrant' => __('Appel entrant', 'default'),
         'email_entrant' => __('E-mail entrant', 'default'),
+        'import_gmail'  => __('Import Gmail', 'default'),
         'autre'         => __('Autre', 'default'),
     ];
 }
