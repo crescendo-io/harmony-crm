@@ -6,49 +6,7 @@ $stages = harmony_crm_get_contact_pipeline_stages();
 $contacts_by_stage = harmony_crm_get_contacts_by_stage();
 $total_contacts = count(harmony_crm_get_contacts());
 $board_revision = harmony_crm_get_board_revision();
-$gmail_configured = harmony_crm_gmail_is_configured();
-$gmail_connected = harmony_crm_gmail_user_has_connection();
-$gmail_action_url = $gmail_connected
-    ? harmony_crm_gmail_sync_action_url()
-    : harmony_crm_gmail_connect_action_url();
 ?>
-
-<?php if (!empty($_GET['gmail_success'])) : ?>
-    <?php
-    $gmail_created = isset($_GET['created']) ? (int) $_GET['created'] : 0;
-    $gmail_scanned = isset($_GET['scanned']) ? (int) $_GET['scanned'] : 0;
-    ?>
-    <div class="contacts-board__notice contacts-board__notice--success" role="status">
-        <?php
-        printf(
-            esc_html__(
-                'Gmail synchronisé : %1$d nouveau(x) contact(s) créé(s) à partir de %2$d e-mail(s) analysé(s).',
-                'default'
-            ),
-            $gmail_created,
-            $gmail_scanned
-        );
-        ?>
-    </div>
-<?php endif; ?>
-
-<?php if (!empty($_GET['gmail_error'])) : ?>
-    <?php
-    $gmail_error_code = isset($_GET['code']) ? sanitize_key((string) wp_unslash($_GET['code'])) : 'unknown';
-    $gmail_error_messages = [
-        'not_configured' => __('Gmail n’est pas configuré sur le serveur (identifiants OAuth manquants).', 'default'),
-        'not_connected'  => __('Connectez d’abord votre compte Gmail.', 'default'),
-        'denied'         => __('Connexion Gmail annulée.', 'default'),
-        'invalid_state'  => __('Session OAuth invalide. Réessayez.', 'default'),
-        'token'          => __('Impossible d’obtenir l’accès Gmail.', 'default'),
-        'import_failed'  => __('L’import Gmail a échoué.', 'default'),
-    ];
-    $gmail_error_message = $gmail_error_messages[$gmail_error_code] ?? __('Erreur Gmail.', 'default');
-    ?>
-    <div class="contacts-board__notice contacts-board__notice--error" role="alert">
-        <?php echo esc_html($gmail_error_message); ?>
-    </div>
-<?php endif; ?>
 
 <header class="contacts-board__toolbar">
     <div class="contacts-board__summary">
@@ -63,22 +21,6 @@ $gmail_action_url = $gmail_connected
         </p>
     </div>
     <div class="contacts-board__toolbar-actions">
-        <?php if ($gmail_configured) : ?>
-            <a
-                class="contacts-board__gmail-sync crm-tooltip"
-                href="<?php echo esc_url($gmail_action_url); ?>"
-                data-tooltip="<?php echo esc_attr($gmail_connected
-                    ? __('Réimporter les contacts depuis Gmail', 'default')
-                    : __('Se connecter à Gmail et importer les contacts', 'default')); ?>"
-            >
-                <span class="contacts-board__gmail-icon" aria-hidden="true">@</span>
-                <?php
-                echo $gmail_connected
-                    ? esc_html__('Synchroniser Gmail', 'default')
-                    : esc_html__('Connecter Gmail', 'default');
-                ?>
-            </a>
-        <?php endif; ?>
         <button class="contacts-board__cta" type="button" disabled>
             <?php esc_html_e('Nouveau contact', 'default'); ?>
         </button>

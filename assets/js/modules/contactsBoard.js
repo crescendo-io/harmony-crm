@@ -5,6 +5,7 @@ export default function contactsBoard(board) {
 
     let draggedCard = null;
     let sourceList = null;
+    let pointerOnCard = false;
 
     const clearDragoverStates = () => {
         board.querySelectorAll('.contacts-board__cards--dragover').forEach((el) => {
@@ -314,6 +315,10 @@ export default function contactsBoard(board) {
     };
 
     const bindCardDrag = (card) => {
+        if (!(card instanceof HTMLElement) || card.dataset.dragBound === 'true') {
+            return;
+        }
+        card.dataset.dragBound = 'true';
         card.setAttribute('draggable', 'true');
 
         card.addEventListener('dragstart', (event) => {
@@ -331,6 +336,24 @@ export default function contactsBoard(board) {
             releasePageAfterDrag();
         });
     };
+
+    const ensureAllCardsDraggable = () => {
+        board.querySelectorAll('.contacts-board__card').forEach(bindCardDrag);
+    };
+
+    board.addEventListener('pointerdown', (event) => {
+        if (event.target instanceof Element && event.target.closest('.contacts-board__card')) {
+            pointerOnCard = true;
+        }
+    }, true);
+
+    board.addEventListener('pointerup', () => {
+        pointerOnCard = false;
+    }, true);
+
+    board.addEventListener('pointercancel', () => {
+        pointerOnCard = false;
+    }, true);
 
     const bindCardsList = (list) => {
         if (list.dataset.bound === 'true') {
@@ -633,7 +656,7 @@ export default function contactsBoard(board) {
     };
 
     const isRemoteSyncPaused = () => {
-        if (draggedCard || syncInFlight) {
+        if (draggedCard || pointerOnCard || syncInFlight) {
             return true;
         }
 
@@ -749,9 +772,16 @@ export default function contactsBoard(board) {
         return card;
     };
 
-    const findContactCard = (contactId) => board.querySelector(
-        `.contacts-board__card[data-contact-id="${CSS.escape(String(contactId))}"]`,
-    );
+    const findContactCard = (contactId) => {
+        const id = String(contactId);
+        const cards = board.querySelectorAll('.contacts-board__card');
+        for (const card of cards) {
+            if (card instanceof HTMLElement && card.dataset.contactId === id) {
+                return card;
+            }
+        }
+        return null;
+    };
 
     const applyRemoteBoardState = (state) => {
         if (!state?.stages) {
@@ -893,6 +923,8 @@ export default function contactsBoard(board) {
         if (typeof state.total === 'number') {
             updateTotalCount(state.total);
         }
+
+        ensureAllCardsDraggable();
     };
 
     const pollBoardState = async () => {

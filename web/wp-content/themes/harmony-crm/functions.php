@@ -14,7 +14,6 @@ require_once (__DIR__ . '/inc/ajax-methods.php');
 require_once (__DIR__ . '/inc/login.php');
 require_once (__DIR__ . '/inc/crm.php');
 require_once (__DIR__ . '/inc/crm-contacts.php');
-require_once (__DIR__ . '/inc/crm-gmail.php');
 
 require_once (__DIR__ . '/inc/vendors/vendor/autoload.php');
 
