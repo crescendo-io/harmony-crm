@@ -61,6 +61,112 @@ export default function contactsBoard(board) {
         syncHorizontalScroll(headScroller, bodyScroller);
     }
 
+    const initFloatingTooltips = (root) => {
+        let floatingTooltip = document.querySelector('.crm-floating-tooltip');
+        if (!floatingTooltip) {
+            floatingTooltip = document.createElement('div');
+            floatingTooltip.className = 'crm-floating-tooltip';
+            floatingTooltip.hidden = true;
+            floatingTooltip.setAttribute('role', 'tooltip');
+            document.body.appendChild(floatingTooltip);
+        }
+
+        let activeEl = null;
+
+        const hide = () => {
+            floatingTooltip.hidden = true;
+            activeEl = null;
+        };
+
+        const show = (el) => {
+            const text = el.dataset.tooltip;
+            if (!text) {
+                hide();
+                return;
+            }
+
+            activeEl = el;
+            floatingTooltip.textContent = text;
+            floatingTooltip.hidden = false;
+
+            const rect = el.getBoundingClientRect();
+            floatingTooltip.style.left = `${rect.left + rect.width / 2}px`;
+            floatingTooltip.style.top = `${rect.top}px`;
+
+            requestAnimationFrame(() => {
+                const tipRect = floatingTooltip.getBoundingClientRect();
+                let left = rect.left + rect.width / 2;
+
+                if (tipRect.left < 8) {
+                    left += 8 - tipRect.left;
+                }
+                if (tipRect.right > window.innerWidth - 8) {
+                    left -= tipRect.right - (window.innerWidth - 8);
+                }
+
+                floatingTooltip.style.left = `${left}px`;
+            });
+        };
+
+        root.addEventListener('mouseover', (event) => {
+            if (!(event.target instanceof Element)) {
+                return;
+            }
+
+            const el = event.target.closest('.crm-tooltip');
+            if (!(el instanceof HTMLElement)) {
+                return;
+            }
+
+            if (event.relatedTarget instanceof Node && el.contains(event.relatedTarget)) {
+                return;
+            }
+
+            show(el);
+        });
+
+        root.addEventListener('mouseout', (event) => {
+            if (!(event.target instanceof Element) || activeEl === null) {
+                return;
+            }
+
+            const el = event.target.closest('.crm-tooltip');
+            if (el !== activeEl) {
+                return;
+            }
+
+            if (event.relatedTarget instanceof Node && activeEl.contains(event.relatedTarget)) {
+                return;
+            }
+
+            hide();
+        });
+
+        root.addEventListener('focusin', (event) => {
+            const el = event.target instanceof Element ? event.target.closest('.crm-tooltip') : null;
+            if (el instanceof HTMLElement) {
+                show(el);
+            }
+        });
+
+        root.addEventListener('focusout', (event) => {
+            if (activeEl === null) {
+                return;
+            }
+            if (event.target === activeEl || activeEl.contains(event.target)) {
+                hide();
+            }
+        });
+
+        [headScroller, bodyScroller].forEach((scroller) => {
+            scroller?.addEventListener('scroll', hide, { passive: true });
+        });
+        window.addEventListener('scroll', hide, { passive: true });
+        window.addEventListener('resize', hide);
+    };
+
+    initFloatingTooltips(board.closest('.contacts-page') || document.body);
+
     const updateColumnBadge = (list) => {
         const stage = list.dataset.stage;
         const badge = stage
@@ -158,16 +264,11 @@ export default function contactsBoard(board) {
         );
     };
 
-    const persistStage = async (contactId, stage) => {
-        if (!/^\d+$/.test(String(contactId))) {
-            return;
-        }
-
+    const crmRequest = async (action, params = {}) => {
         const body = new URLSearchParams({
-            action: 'harmony_update_contact_stage',
+            action,
             nonce: ParamsData.harmony_contact_nonce,
-            contact_id: String(contactId),
-            stage,
+            ...params,
         });
 
         const response = await fetch(ParamsData.wp_ajax_url, {
@@ -179,11 +280,48 @@ export default function contactsBoard(board) {
 
         const payload = await response.json();
         if (!payload.success) {
-            throw new Error(payload.data?.message || 'update_failed');
+            throw new Error(payload.data?.message || 'request_failed');
         }
+
+        return payload.data;
     };
 
-    board.querySelectorAll('.contacts-board__cards').forEach((list) => {
+    const persistStage = async (contactId, stage) => {
+        if (!/^\d+$/.test(String(contactId))) {
+            return;
+        }
+
+        await crmRequest('harmony_update_contact_stage', {
+            contact_id: String(contactId),
+            stage,
+        });
+    };
+
+    const bindCardDrag = (card) => {
+        card.setAttribute('draggable', 'true');
+
+        card.addEventListener('dragstart', (event) => {
+            draggedCard = card;
+            sourceList = card.closest('.contacts-board__cards');
+            card.classList.add('contacts-board__card--dragging');
+            event.dataTransfer.effectAllowed = 'move';
+            event.dataTransfer.setData('text/plain', card.dataset.contactId || '');
+        });
+
+        card.addEventListener('dragend', () => {
+            clearDragoverStates();
+            draggedCard = null;
+            sourceList = null;
+            releasePageAfterDrag();
+        });
+    };
+
+    const bindCardsList = (list) => {
+        if (list.dataset.bound === 'true') {
+            return;
+        }
+        list.dataset.bound = 'true';
+
         list.addEventListener('dragover', (event) => {
             event.preventDefault();
             event.dataTransfer.dropEffect = 'move';
@@ -232,24 +370,304 @@ export default function contactsBoard(board) {
                 updateColumnBadge(previousParent);
             }
         });
+
+        list.querySelectorAll('.contacts-board__card').forEach(bindCardDrag);
+    };
+
+    const bindRenameInput = (input) => {
+        if (!(input instanceof HTMLInputElement) || input.dataset.renameBound === 'true') {
+            return;
+        }
+        input.dataset.renameBound = 'true';
+        input.dataset.initialLabel = input.value.trim();
+
+        const saveLabel = async () => {
+            const label = input.value.trim();
+            const previous = input.dataset.initialLabel || '';
+
+            if (label === '' || label === previous) {
+                input.value = previous;
+                return;
+            }
+
+            input.disabled = true;
+            try {
+                const data = await crmRequest('harmony_rename_pipeline_stage', {
+                    stage: input.dataset.stage || '',
+                    label,
+                });
+                input.dataset.initialLabel = data.label || label;
+                input.value = input.dataset.initialLabel;
+            } catch (error) {
+                input.value = previous;
+            } finally {
+                input.disabled = false;
+            }
+        };
+
+        input.addEventListener('blur', saveLabel);
+        input.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter') {
+                event.preventDefault();
+                input.blur();
+            }
+            if (event.key === 'Escape') {
+                input.value = input.dataset.initialLabel || input.value;
+                input.blur();
+            }
+        });
+        input.addEventListener('mousedown', (event) => {
+            event.stopPropagation();
+        });
+    };
+
+    const applyFormat = (template, label, count = 0) => {
+        const values = [label, String(count)];
+        let index = 0;
+
+        return template.replace(/%[sd]/g, () => values[index++] ?? '');
+    };
+
+    const getColumnLabel = (stage) => {
+        const input = board.querySelector(
+            `.contacts-board__column-title-input[data-stage="${CSS.escape(stage)}"]`,
+        );
+        return input instanceof HTMLInputElement ? input.value.trim() : stage;
+    };
+
+    const getColumnContactCount = (stage) => {
+        const list = board.querySelector(`.contacts-board__cards[data-stage="${CSS.escape(stage)}"]`);
+        if (!list) {
+            return 0;
+        }
+        return list.querySelectorAll('.contacts-board__card').length;
+    };
+
+    const deleteModal = board.nextElementSibling?.matches('[data-pipeline-delete-modal]')
+        ? board.nextElementSibling
+        : document.querySelector('[data-pipeline-delete-modal]');
+    const modalText = deleteModal?.querySelector('[data-modal-text]');
+    const modalConfirm = deleteModal?.querySelector('[data-modal-confirm]');
+    let pendingDeleteStage = null;
+    let lastModalFocus = null;
+
+    const closeDeleteModal = () => {
+        if (!(deleteModal instanceof HTMLElement)) {
+            return;
+        }
+        deleteModal.hidden = true;
+        document.body.classList.remove('crm-modal-open');
+        pendingDeleteStage = null;
+        if (modalConfirm instanceof HTMLButtonElement) {
+            modalConfirm.disabled = true;
+        }
+        if (lastModalFocus instanceof HTMLElement) {
+            lastModalFocus.focus();
+        }
+    };
+
+    const openDeleteModal = (stage, trigger) => {
+        if (!(deleteModal instanceof HTMLElement) || !(modalText instanceof HTMLElement)) {
+            return;
+        }
+
+        const label = getColumnLabel(stage);
+        const count = getColumnContactCount(stage);
+        const emptyTemplate = board.dataset.deleteTextEmpty || 'Voulez-vous supprimer la colonne « %s » ?';
+        const blockedTemplate = board.dataset.deleteTextBlocked
+            || 'La colonne « %s » contient %d contact(s). Retirez tous les contacts avant de la supprimer.';
+
+        pendingDeleteStage = stage;
+        lastModalFocus = trigger instanceof HTMLElement ? trigger : null;
+        modalText.textContent = count > 0
+            ? applyFormat(blockedTemplate, label, count)
+            : applyFormat(emptyTemplate, label);
+
+        if (modalConfirm instanceof HTMLButtonElement) {
+            modalConfirm.disabled = count > 0;
+        }
+
+        deleteModal.hidden = false;
+        document.body.classList.add('crm-modal-open');
+        deleteModal.querySelector('.crm-modal__btn--ghost')?.focus();
+    };
+
+    const removeColumnFromDom = (stage) => {
+        board.querySelector(`.contacts-board__column-header[data-stage="${CSS.escape(stage)}"]`)?.remove();
+        board.querySelector(`.contacts-board__column[data-stage="${CSS.escape(stage)}"]`)?.remove();
+    };
+
+    const bindDeleteButton = (button) => {
+        if (!(button instanceof HTMLButtonElement) || button.dataset.deleteBound === 'true') {
+            return;
+        }
+        button.dataset.deleteBound = 'true';
+
+        button.addEventListener('click', (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            const stage = button.dataset.stage;
+            if (!stage) {
+                return;
+            }
+            openDeleteModal(stage, button);
+        });
+        button.addEventListener('mousedown', (event) => {
+            event.stopPropagation();
+        });
+    };
+
+    const createDeleteButton = (slug) => {
+        const sample = board.querySelector('.contacts-board__column-delete');
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'contacts-board__column-delete crm-tooltip';
+        button.dataset.stage = slug;
+        if (sample?.dataset.tooltip) {
+            button.dataset.tooltip = sample.dataset.tooltip;
+        }
+        button.setAttribute(
+            'aria-label',
+            sample?.getAttribute('aria-label') || 'Supprimer la colonne',
+        );
+        button.innerHTML = '<span aria-hidden="true">&times;</span>';
+        bindDeleteButton(button);
+        return button;
+    };
+
+    const createColumnElements = (slug, label) => {
+        const header = document.createElement('div');
+        header.className = 'contacts-board__column-header';
+        header.dataset.stage = slug;
+
+        const titleWrap = document.createElement('label');
+        titleWrap.className = 'contacts-board__column-title-wrap';
+        const srOnly = document.createElement('span');
+        srOnly.className = 'screen-reader-text';
+        srOnly.textContent = 'Nom de la colonne';
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'contacts-board__column-title-input';
+        input.id = `pipeline-${slug}`;
+        input.dataset.stage = slug;
+        input.value = label;
+        input.maxLength = 80;
+        titleWrap.append(srOnly, input);
+
+        const actions = document.createElement('div');
+        actions.className = 'contacts-board__column-header-actions';
+
+        const badge = document.createElement('span');
+        badge.className = 'contacts-board__column-badge';
+        badge.dataset.columnBadge = '';
+        badge.dataset.stage = slug;
+        badge.textContent = '0';
+
+        actions.append(badge, createDeleteButton(slug));
+        header.append(titleWrap, actions);
+        bindRenameInput(input);
+
+        const section = document.createElement('section');
+        section.className = 'contacts-board__column';
+        section.dataset.stage = slug;
+        section.setAttribute('aria-labelledby', input.id);
+
+        const list = document.createElement('ul');
+        list.className = 'contacts-board__cards';
+        list.dataset.stage = slug;
+
+        const empty = document.createElement('li');
+        empty.className = 'contacts-board__empty';
+        empty.textContent = board.dataset.emptyLabel || 'Aucun contact';
+        list.append(empty);
+
+        section.append(list);
+        bindCardsList(list);
+
+        return { header, section };
+    };
+
+    const headTrack = board.querySelector('.contacts-board__track--headers');
+    const bodyTrack = board.querySelector('.contacts-board__track--body');
+
+    board.querySelectorAll('.contacts-board__cards').forEach(bindCardsList);
+    board.querySelectorAll('.contacts-board__column-title-input').forEach(bindRenameInput);
+    board.querySelectorAll('.contacts-board__column-delete').forEach(bindDeleteButton);
+
+    deleteModal?.querySelectorAll('[data-modal-close]').forEach((el) => {
+        el.addEventListener('click', closeDeleteModal);
     });
 
-    board.querySelectorAll('.contacts-board__card').forEach((card) => {
-        card.setAttribute('draggable', 'true');
+    modalConfirm?.addEventListener('click', async () => {
+        if (!(modalConfirm instanceof HTMLButtonElement) || !pendingDeleteStage) {
+            return;
+        }
 
-        card.addEventListener('dragstart', (event) => {
-            draggedCard = card;
-            sourceList = card.closest('.contacts-board__cards');
-            card.classList.add('contacts-board__card--dragging');
-            event.dataTransfer.effectAllowed = 'move';
-            event.dataTransfer.setData('text/plain', card.dataset.contactId || '');
-        });
+        modalConfirm.disabled = true;
+        try {
+            await crmRequest('harmony_delete_pipeline_stage', { stage: pendingDeleteStage });
+            removeColumnFromDom(pendingDeleteStage);
+            closeDeleteModal();
+        } catch (error) {
+            if (modalText instanceof HTMLElement && error instanceof Error && error.message) {
+                modalText.textContent = error.message;
+            }
+            modalConfirm.disabled = getColumnContactCount(pendingDeleteStage) > 0;
+        }
+    });
 
-        card.addEventListener('dragend', () => {
-            clearDragoverStates();
-            draggedCard = null;
-            sourceList = null;
-            releasePageAfterDrag();
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && deleteModal instanceof HTMLElement && !deleteModal.hidden) {
+            closeDeleteModal();
+        }
+    });
+
+    const addColumnToggle = board.closest('.contacts-page')?.querySelector('.contacts-board__add-column-toggle')
+        || document.querySelector('.contacts-board__add-column-toggle');
+
+    const focusColumnTitle = (stage) => {
+        const input = board.querySelector(
+            `.contacts-board__column-title-input[data-stage="${CSS.escape(stage)}"]`,
+        );
+        if (!(input instanceof HTMLInputElement)) {
+            return;
+        }
+
+        requestAnimationFrame(() => {
+            input.focus();
+            input.select();
         });
+    };
+
+    addColumnToggle?.addEventListener('click', async () => {
+        if (!(addColumnToggle instanceof HTMLButtonElement)) {
+            return;
+        }
+
+        const defaultLabel = board.dataset.defaultColumnLabel || 'Nouvelle colonne';
+        addColumnToggle.disabled = true;
+
+        try {
+            const data = await crmRequest('harmony_add_pipeline_stage', { label: defaultLabel });
+            const slug = data.stage;
+            const label = data.label || defaultLabel;
+            const { header, section } = createColumnElements(slug, label);
+
+            headTrack?.append(header);
+            bodyTrack?.append(section);
+
+            if (bodyScroller) {
+                bodyScroller.scrollTo({
+                    left: bodyScroller.scrollWidth,
+                    behavior: prefersReducedMotion ? 'auto' : 'smooth',
+                });
+            }
+
+            focusColumnTitle(slug);
+        } catch (error) {
+            // silencieux : l’utilisateur peut réessayer
+        } finally {
+            addColumnToggle.disabled = false;
+        }
     });
 }
