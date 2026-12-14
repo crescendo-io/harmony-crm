@@ -204,7 +204,7 @@ function harmony_crm_ajax_get_agenda_tasks(): void
             : [],
         'from'              => $range['from'],
         'to'                => $range['to'],
-    ], harmony_crm_get_data_scope_payload_for_client()));
+    ], harmony_crm_get_data_scope_payload_for_client(), harmony_crm_get_access_mode_payload_for_client()));
 }
 add_action('wp_ajax_harmony_get_agenda_tasks', 'harmony_crm_ajax_get_agenda_tasks');
 

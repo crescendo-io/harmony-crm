@@ -13,6 +13,9 @@ $permission_defs = harmony_crm_get_permission_definitions();
 $scope_defs = harmony_crm_get_data_scope_definitions();
 $data_scope = harmony_crm_normalize_data_scope((string) ($role['data_scope'] ?? 'self'));
 $scope_label = (string) ($scope_defs[$data_scope] ?? '');
+$access_mode_defs = harmony_crm_get_access_mode_definitions();
+$access_mode = harmony_crm_normalize_access_mode((string) ($role['access_mode'] ?? 'read_write'));
+$access_mode_label = (string) ($access_mode_defs[$access_mode] ?? '');
 $active_labels = [];
 
 foreach ($permission_defs as $key => $label) {
@@ -32,8 +35,13 @@ if (!empty($permissions['manage_access'])) {
 >
     <header class="access-roles__card-head">
         <h3 class="access-roles__card-title" data-access-role-name><?php echo esc_html($name); ?></h3>
-        <?php if ($scope_label !== '') : ?>
-            <p class="access-roles__card-scope" data-access-role-scope-label><?php echo esc_html($scope_label); ?></p>
+        <?php if ($scope_label !== '' || $access_mode_label !== '') : ?>
+            <p class="access-roles__card-scope" data-access-role-scope-label>
+                <?php
+                $meta_parts = array_filter([$scope_label, $access_mode_label]);
+                echo esc_html(implode(' · ', $meta_parts));
+                ?>
+            </p>
         <?php endif; ?>
         <p class="access-roles__card-meta">
             <span data-access-role-users-count><?php echo esc_html((string) $users_count); ?></span>

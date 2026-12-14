@@ -762,11 +762,7 @@ function harmony_crm_mbox_import_progress_message(array $state): string
 
 function harmony_crm_ajax_import_contacts_mbox(): void
 {
-    if (!is_user_logged_in() || !current_user_can('edit_posts')) {
-        wp_send_json_error(['message' => __('Non autorisé.', 'default')], 403);
-    }
-
-    check_ajax_referer('harmony_crm_contacts', 'nonce');
+    harmony_crm_assert_pipeline_write_ajax_request('contacts');
 
     if (function_exists('set_time_limit')) {
         set_time_limit(120);

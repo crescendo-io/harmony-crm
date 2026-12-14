@@ -231,6 +231,7 @@ function harmony_crm_get_contacts_board_payload(): array
 function harmony_crm_send_contacts_board_success(array $data): void
 {
     $data['revision'] = harmony_crm_get_board_revision();
+    $data = array_merge($data, harmony_crm_get_access_mode_payload_for_client());
     wp_send_json_success($data);
 }
 
@@ -264,6 +265,36 @@ function harmony_crm_assert_pipeline_ajax_request(string $view_module = 'contact
     check_ajax_referer('harmony_crm_contacts', 'nonce');
 
     if (!is_user_logged_in() || !harmony_crm_current_user_can_view($view_module)) {
+        wp_send_json_error(['message' => __('Non autorisé.', 'default')], 403);
+    }
+}
+
+function harmony_crm_assert_pipeline_write_ajax_request(string $view_module = 'contacts'): void
+{
+    harmony_crm_assert_pipeline_ajax_request($view_module);
+    harmony_crm_assert_crm_write_ajax_request();
+}
+
+function harmony_crm_assert_can_edit_crm_contact(string $contact_id_raw, string $cap = 'edit'): void
+{
+    if ($contact_id_raw === '' || !harmony_crm_contact_visible_for_data_scope($contact_id_raw)) {
+        wp_send_json_error(['message' => __('Contact introuvable.', 'default')], 404);
+    }
+
+    if (harmony_crm_user_has_custom_crm_role()) {
+        return;
+    }
+
+    $contact_id = (int) $contact_id_raw;
+    if ($contact_id <= 0) {
+        return;
+    }
+
+    $allowed = $cap === 'delete'
+        ? current_user_can('delete_post', $contact_id)
+        : current_user_can('edit_post', $contact_id);
+
+    if (!$allowed) {
         wp_send_json_error(['message' => __('Non autorisé.', 'default')], 403);
     }
 }
@@ -1504,11 +1535,7 @@ function harmony_crm_seed_contacts(int $count = HARMONY_CRM_SEED_CONTACT_COUNT, 
  */
 function harmony_crm_ajax_update_contact_stage(): void
 {
-    check_ajax_referer('harmony_crm_contacts', 'nonce');
-
-    if (!is_user_logged_in() || !current_user_can('edit_posts')) {
-        wp_send_json_error(['message' => __('Non autorisé.', 'default')], 403);
-    }
+    harmony_crm_assert_pipeline_write_ajax_request('contacts');
 
     $contact_id_raw = isset($_POST['contact_id']) ? sanitize_text_field(wp_unslash((string) $_POST['contact_id'])) : '';
     $stage = isset($_POST['stage']) ? sanitize_text_field(wp_unslash((string) $_POST['stage'])) : '';
@@ -1518,9 +1545,7 @@ function harmony_crm_ajax_update_contact_stage(): void
         wp_send_json_error(['message' => __('Étape invalide.', 'default')], 400);
     }
 
-    if ($contact_id_raw === '' || !harmony_crm_contact_visible_for_data_scope($contact_id_raw)) {
-        wp_send_json_error(['message' => __('Contact introuvable.', 'default')], 404);
-    }
+    harmony_crm_assert_can_edit_crm_contact($contact_id_raw);
 
     if (harmony_crm_is_demo_contact_id($contact_id_raw)) {
         if (!harmony_crm_set_demo_contact_stage($contact_id_raw, $stage)) {
@@ -1562,11 +1587,7 @@ add_action('wp_ajax_harmony_update_contact_stage', 'harmony_crm_ajax_update_cont
  */
 function harmony_crm_ajax_get_contacts_board(): void
 {
-    check_ajax_referer('harmony_crm_contacts', 'nonce');
-
-    if (!is_user_logged_in() || !current_user_can('edit_posts')) {
-        wp_send_json_error(['message' => __('Non autorisé.', 'default')], 403);
-    }
+    harmony_crm_assert_pipeline_ajax_request('contacts');
 
     $client_revision = isset($_POST['revision']) ? (int) $_POST['revision'] : -1;
     $current_revision = harmony_crm_get_board_revision();
@@ -1647,11 +1668,7 @@ add_action('wp_ajax_harmony_get_contact', 'harmony_crm_ajax_get_contact');
  */
 function harmony_crm_ajax_update_contact(): void
 {
-    check_ajax_referer('harmony_crm_contacts', 'nonce');
-
-    if (!is_user_logged_in() || !current_user_can('edit_posts')) {
-        wp_send_json_error(['message' => __('Non autorisé.', 'default')], 403);
-    }
+    harmony_crm_assert_pipeline_write_ajax_request('contacts');
 
     $contact_id_raw = isset($_POST['contact_id']) ? sanitize_text_field(wp_unslash((string) $_POST['contact_id'])) : '';
 
@@ -1676,9 +1693,7 @@ function harmony_crm_ajax_update_contact(): void
         wp_send_json_error(['message' => __('Contact introuvable.', 'default')], 404);
     }
 
-    if (!current_user_can('edit_post', $contact_id)) {
-        wp_send_json_error(['message' => __('Non autorisé.', 'default')], 403);
-    }
+    harmony_crm_assert_can_edit_crm_contact($contact_id_raw);
 
     $name = isset($_POST['name']) ? sanitize_text_field(wp_unslash((string) $_POST['name'])) : '';
     $name = trim($name);
@@ -1738,7 +1753,7 @@ add_action('wp_ajax_harmony_update_contact', 'harmony_crm_ajax_update_contact');
 
 function harmony_crm_ajax_delete_contact(): void
 {
-    harmony_crm_assert_pipeline_ajax_request();
+    harmony_crm_assert_pipeline_write_ajax_request('contacts');
 
     $contact_id_raw = isset($_POST['contact_id']) ? sanitize_text_field(wp_unslash((string) $_POST['contact_id'])) : '';
     if ($contact_id_raw === '' || harmony_crm_is_demo_contact_id($contact_id_raw)) {
@@ -1750,9 +1765,7 @@ function harmony_crm_ajax_delete_contact(): void
         wp_send_json_error(['message' => __('Contact introuvable.', 'default')], 404);
     }
 
-    if (!current_user_can('delete_post', $contact_id)) {
-        wp_send_json_error(['message' => __('Non autorisé.', 'default')], 403);
-    }
+    harmony_crm_assert_can_edit_crm_contact($contact_id_raw, 'delete');
 
     wp_delete_post($contact_id, true);
     harmony_crm_bump_board_revision();
@@ -1770,7 +1783,7 @@ add_action('wp_ajax_harmony_delete_contact', 'harmony_crm_ajax_delete_contact');
  */
 function harmony_crm_ajax_rename_pipeline_stage(): void
 {
-    harmony_crm_assert_pipeline_ajax_request();
+    harmony_crm_assert_pipeline_write_ajax_request('contacts');
 
     $slug = isset($_POST['stage']) ? harmony_crm_normalize_stage_slug(wp_unslash((string) $_POST['stage'])) : '';
     $label = isset($_POST['label']) ? sanitize_text_field(wp_unslash((string) $_POST['label'])) : '';
@@ -1802,7 +1815,7 @@ add_action('wp_ajax_harmony_rename_pipeline_stage', 'harmony_crm_ajax_rename_pip
  */
 function harmony_crm_ajax_add_pipeline_stage(): void
 {
-    harmony_crm_assert_pipeline_ajax_request();
+    harmony_crm_assert_pipeline_write_ajax_request('contacts');
 
     $label = isset($_POST['label']) ? sanitize_text_field(wp_unslash((string) $_POST['label'])) : '';
     $label = trim($label);
@@ -1851,7 +1864,7 @@ function harmony_crm_count_contacts_in_stage(string $stage): int
  */
 function harmony_crm_ajax_delete_pipeline_stage(): void
 {
-    harmony_crm_assert_pipeline_ajax_request();
+    harmony_crm_assert_pipeline_write_ajax_request('contacts');
 
     $slug = isset($_POST['stage']) ? harmony_crm_normalize_stage_slug(wp_unslash((string) $_POST['stage'])) : '';
     if ($slug === '') {

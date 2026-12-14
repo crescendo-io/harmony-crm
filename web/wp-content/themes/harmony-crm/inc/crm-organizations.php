@@ -688,7 +688,7 @@ add_action('wp_ajax_harmony_get_organization_mail_exchanges', 'harmony_crm_ajax_
 
 function harmony_crm_ajax_save_organization(): void
 {
-    harmony_crm_assert_pipeline_ajax_request('organisations');
+    harmony_crm_assert_pipeline_write_ajax_request('organisations');
 
     $organization_id = isset($_POST['organization_id']) ? (int) $_POST['organization_id'] : 0;
     $name = isset($_POST['name']) ? sanitize_text_field(wp_unslash((string) $_POST['name'])) : '';
@@ -707,7 +707,10 @@ function harmony_crm_ajax_save_organization(): void
         if (get_post_type($organization_id) !== HARMONY_CRM_ORGANIZATION_POST_TYPE) {
             wp_send_json_error(['message' => __('Organisation introuvable.', 'default')], 404);
         }
-        if (!current_user_can('edit_post', $organization_id)) {
+        if (
+            !harmony_crm_user_has_custom_crm_role()
+            && !current_user_can('edit_post', $organization_id)
+        ) {
             wp_send_json_error(['message' => __('Non autorisé.', 'default')], 403);
         }
 
@@ -747,14 +750,17 @@ add_action('wp_ajax_harmony_save_organization', 'harmony_crm_ajax_save_organizat
 
 function harmony_crm_ajax_delete_organization(): void
 {
-    harmony_crm_assert_pipeline_ajax_request('organisations');
+    harmony_crm_assert_pipeline_write_ajax_request('organisations');
 
     $organization_id = isset($_POST['organization_id']) ? (int) $_POST['organization_id'] : 0;
     if ($organization_id <= 0 || get_post_type($organization_id) !== HARMONY_CRM_ORGANIZATION_POST_TYPE) {
         wp_send_json_error(['message' => __('Organisation introuvable.', 'default')], 404);
     }
 
-    if (!current_user_can('delete_post', $organization_id)) {
+    if (
+        !harmony_crm_user_has_custom_crm_role()
+        && !current_user_can('delete_post', $organization_id)
+    ) {
         wp_send_json_error(['message' => __('Non autorisé.', 'default')], 403);
     }
 

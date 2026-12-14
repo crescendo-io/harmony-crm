@@ -57,13 +57,14 @@ function scripts_site(){
         //     wp_enqueue_script('home-js', get_template_directory_uri() . '/js/home.js', array('jquery'), '1.1.0', true);
         // }
 
-       $dataToBePassed = [
+       $dataToBePassed = array_merge([
             'wp_ajax_url' => AJAX_URL,
             'wp_theme_url' => THEME_URL,
             'wp_home_url' => HOME_URL,
             'exampleNonce' => wp_create_nonce('exampleNonce'),
             'harmony_contact_nonce' => wp_create_nonce('harmony_crm_contacts'),
-        ];
+            'current_user_id' => get_current_user_id(),
+        ], harmony_crm_get_access_mode_payload_for_client());
         wp_localize_script('app', 'ParamsData', $dataToBePassed);
     }
 }

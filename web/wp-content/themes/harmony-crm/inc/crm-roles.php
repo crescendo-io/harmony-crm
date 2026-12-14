@@ -19,6 +19,21 @@ function harmony_crm_get_data_scope_definitions(): array
     ];
 }
 
+function harmony_crm_get_access_mode_definitions(): array
+{
+    return [
+        'read_write' => __('Lecture et écriture', 'default'),
+        'read_only'  => __('Lecture seule', 'default'),
+    ];
+}
+
+function harmony_crm_normalize_access_mode(string $mode): string
+{
+    $mode = sanitize_key($mode);
+
+    return in_array($mode, ['read_write', 'read_only'], true) ? $mode : 'read_write';
+}
+
 function harmony_crm_normalize_data_scope(string $scope): string
 {
     $scope = sanitize_key($scope);
@@ -171,6 +186,7 @@ function harmony_crm_get_permission_cap_map(): array
     }
 
     $map['manage_access'] = 'harmony_crm_manage_access';
+    $map['edit'] = 'harmony_crm_edit';
 
     return $map;
 }
@@ -230,12 +246,13 @@ function harmony_crm_get_stored_custom_roles(): array
             : harmony_crm_get_default_data_scope_for_role_slug($slug);
 
         $items[] = [
-            'slug'        => $slug,
-            'name'        => (string) ($row['name'] ?? $slug),
-            'permissions' => $normalized,
-            'data_scope'  => $data_scope,
-            'is_system'   => !empty($row['is_system']),
-            'users_count' => harmony_crm_count_users_with_role($slug),
+            'slug'         => $slug,
+            'name'         => (string) ($row['name'] ?? $slug),
+            'permissions'  => $normalized,
+            'data_scope'   => $data_scope,
+            'access_mode'  => harmony_crm_normalize_access_mode((string) ($row['access_mode'] ?? 'read_write')),
+            'is_system'    => !empty($row['is_system']),
+            'users_count'  => harmony_crm_count_users_with_role($slug),
         ];
     }
 
@@ -260,8 +277,9 @@ function harmony_crm_save_stored_custom_roles(array $roles): void
     update_option(HARMONY_CRM_OPTION_CUSTOM_ROLES, $roles, false);
 }
 
-function harmony_crm_build_role_capabilities(array $permissions): array
+function harmony_crm_build_role_capabilities(array $permissions, string $access_mode = 'read_write'): array
 {
+    $access_mode = harmony_crm_normalize_access_mode($access_mode);
     $caps = [
         'read' => true,
         'harmony_crm_access' => true,
@@ -276,6 +294,11 @@ function harmony_crm_build_role_capabilities(array $permissions): array
     if (!empty($permissions['manage_access'])) {
         $caps['harmony_crm_manage_access'] = true;
         $caps['harmony_crm_view_access'] = true;
+        $access_mode = 'read_write';
+    }
+
+    if ($access_mode === 'read_write') {
+        $caps['harmony_crm_edit'] = true;
     }
 
     return $caps;
@@ -289,7 +312,10 @@ function harmony_crm_sync_custom_roles_to_wp(): void
     foreach ($roles as $role) {
         $slug = $role['slug'];
         $known_slugs[] = $slug;
-        $caps = harmony_crm_build_role_capabilities($role['permissions']);
+        $caps = harmony_crm_build_role_capabilities(
+            $role['permissions'],
+            (string) ($role['access_mode'] ?? 'read_write')
+        );
 
         $wp_role = get_role($slug);
         if ($wp_role === null) {
@@ -342,7 +368,8 @@ function harmony_crm_bootstrap_default_custom_roles(): void
                 'access'        => false,
                 'manage_access' => false,
             ],
-            'data_scope'  => 'all',
+            'data_scope'   => 'all',
+            'access_mode'  => 'read_write',
         ],
         [
             'slug'        => HARMONY_CRM_ROLE_PREFIX . 'sales',
@@ -358,7 +385,8 @@ function harmony_crm_bootstrap_default_custom_roles(): void
                 'access'        => false,
                 'manage_access' => false,
             ],
-            'data_scope'  => 'same_role',
+            'data_scope'   => 'same_role',
+            'access_mode'  => 'read_write',
         ],
     ];
 
@@ -376,7 +404,7 @@ function harmony_crm_register_core_capabilities(): void
         if ($role === null) {
             continue;
         }
-        foreach ($caps as $cap) {
+        foreach (array_merge($caps, ['harmony_crm_edit']) as $cap) {
             $role->add_cap($cap);
         }
     }
@@ -413,6 +441,54 @@ function harmony_crm_current_user_can_use_app(): bool
 {
     return is_user_logged_in()
         && (current_user_can('manage_options') || current_user_can('harmony_crm_access'));
+}
+
+function harmony_crm_user_has_custom_crm_role(?WP_User $user = null): bool
+{
+    $user = $user ?? wp_get_current_user();
+    foreach ($user->roles as $role_slug) {
+        if (str_starts_with((string) $role_slug, HARMONY_CRM_ROLE_PREFIX)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+function harmony_crm_current_user_can_edit_crm(): bool
+{
+    if (!is_user_logged_in()) {
+        return false;
+    }
+
+    if (current_user_can('manage_options') || current_user_can('harmony_crm_edit')) {
+        return true;
+    }
+
+    if (!harmony_crm_user_has_custom_crm_role() && current_user_can('edit_posts')) {
+        return true;
+    }
+
+    return false;
+}
+
+function harmony_crm_assert_crm_write_ajax_request(): void
+{
+    if (!harmony_crm_current_user_can_edit_crm()) {
+        wp_send_json_error(['message' => __('Droits en lecture seule.', 'default')], 403);
+    }
+}
+
+function harmony_crm_get_access_mode_payload_for_client(): array
+{
+    $can_edit = harmony_crm_current_user_can_edit_crm();
+    $mode = $can_edit ? 'read_write' : 'read_only';
+
+    return [
+        'can_edit_crm'        => $can_edit,
+        'access_mode'         => $mode,
+        'access_mode_label'   => harmony_crm_get_access_mode_definitions()[$mode] ?? '',
+    ];
 }
 
 /**
@@ -525,6 +601,7 @@ function harmony_crm_role_to_json_row(array $role): array
         'name'        => $role['name'],
         'permissions' => $role['permissions'],
         'data_scope'  => harmony_crm_normalize_data_scope((string) ($role['data_scope'] ?? 'self')),
+        'access_mode' => harmony_crm_normalize_access_mode((string) ($role['access_mode'] ?? 'read_write')),
         'is_system'   => !empty($role['is_system']),
         'users_count' => (int) ($role['users_count'] ?? 0),
     ];
@@ -552,6 +629,13 @@ function harmony_crm_normalize_data_scope_from_request(): string
     $scope = isset($_POST['data_scope']) ? sanitize_key(wp_unslash((string) $_POST['data_scope'])) : 'self';
 
     return harmony_crm_normalize_data_scope($scope);
+}
+
+function harmony_crm_normalize_access_mode_from_request(): string
+{
+    $mode = isset($_POST['access_mode']) ? sanitize_key(wp_unslash((string) $_POST['access_mode'])) : 'read_write';
+
+    return harmony_crm_normalize_access_mode($mode);
 }
 
 function harmony_crm_generate_custom_role_slug(string $name): string
@@ -591,7 +675,8 @@ function harmony_crm_ajax_list_crm_roles(): void
     wp_send_json_success([
         'roles'       => array_map('harmony_crm_role_to_json_row', harmony_crm_get_stored_custom_roles()),
         'permissions' => harmony_crm_get_permission_definitions(),
-        'data_scopes' => harmony_crm_get_data_scope_definitions(),
+        'data_scopes'  => harmony_crm_get_data_scope_definitions(),
+        'access_modes' => harmony_crm_get_access_mode_definitions(),
     ]);
 }
 add_action('wp_ajax_harmony_list_crm_roles', 'harmony_crm_ajax_list_crm_roles');
@@ -623,11 +708,16 @@ function harmony_crm_ajax_save_crm_role(): void
             'name'        => (string) ($row['name'] ?? ''),
             'permissions' => is_array($row['permissions'] ?? null) ? $row['permissions'] : [],
             'data_scope'  => harmony_crm_normalize_data_scope((string) ($row['data_scope'] ?? 'self')),
+            'access_mode' => harmony_crm_normalize_access_mode((string) ($row['access_mode'] ?? 'read_write')),
             'is_system'   => !empty($row['is_system']),
         ];
     }
 
     $data_scope = harmony_crm_normalize_data_scope_from_request();
+    $access_mode = harmony_crm_normalize_access_mode_from_request();
+    if (!empty($permissions['manage_access'])) {
+        $access_mode = 'read_write';
+    }
     $is_new = $slug === '';
 
     if ($is_new) {
@@ -637,6 +727,7 @@ function harmony_crm_ajax_save_crm_role(): void
             'name'        => $name,
             'permissions' => $permissions,
             'data_scope'  => $data_scope,
+            'access_mode' => $access_mode,
             'is_system'   => false,
         ];
     } else {
@@ -651,6 +742,7 @@ function harmony_crm_ajax_save_crm_role(): void
             $role['name'] = $name;
             $role['permissions'] = $permissions;
             $role['data_scope'] = $data_scope;
+            $role['access_mode'] = $access_mode;
             $found = true;
             break;
         }
@@ -722,6 +814,7 @@ function harmony_crm_ajax_delete_crm_role(): void
             'name'        => (string) ($row['name'] ?? ''),
             'permissions' => is_array($row['permissions'] ?? null) ? $row['permissions'] : [],
             'data_scope'  => harmony_crm_normalize_data_scope((string) ($row['data_scope'] ?? 'self')),
+            'access_mode' => harmony_crm_normalize_access_mode((string) ($row['access_mode'] ?? 'read_write')),
             'is_system'   => !empty($row['is_system']),
         ];
     }

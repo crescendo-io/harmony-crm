@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 $permission_defs = harmony_crm_get_permission_definitions();
 $data_scope_defs = harmony_crm_get_data_scope_definitions();
+$access_mode_defs = harmony_crm_get_access_mode_definitions();
 $stored_roles = harmony_crm_get_stored_custom_roles();
 ?>
 <section
@@ -12,6 +13,7 @@ $stored_roles = harmony_crm_get_stored_custom_roles();
     data-access-roles-panel
     data-permissions="<?php echo esc_attr(wp_json_encode($permission_defs)); ?>"
     data-data-scopes="<?php echo esc_attr(wp_json_encode($data_scope_defs)); ?>"
+    data-access-modes="<?php echo esc_attr(wp_json_encode($access_mode_defs)); ?>"
 >
     <header class="access-roles__head" id="access-roles-title">
         <div class="access-roles__toolbar-card">
@@ -84,6 +86,15 @@ $stored_roles = harmony_crm_get_stored_custom_roles();
                         <option value="all"><?php echo esc_html($data_scope_defs['all']); ?></option>
                     </select>
                 </p>
+                <p class="crm-field access-roles__scope-field">
+                    <label class="crm-field__label" for="access-role-access-mode">
+                        <?php esc_html_e('Droits sur les données', 'default'); ?>
+                    </label>
+                    <select class="crm-field__input" id="access-role-access-mode" name="access_mode" data-access-role-access-mode required>
+                        <option value="read_write"><?php echo esc_html($access_mode_defs['read_write']); ?></option>
+                        <option value="read_only"><?php echo esc_html($access_mode_defs['read_only']); ?></option>
+                    </select>
+                </p>
                 <fieldset class="access-roles__permissions">
                     <legend class="access-roles__permissions-legend">
                         <?php esc_html_e('Pages visibles', 'default'); ?>
@@ -136,6 +147,8 @@ $stored_roles = harmony_crm_get_stored_custom_roles();
             'slug'        => '',
             'name'        => '',
             'permissions' => [],
+            'data_scope'  => 'self',
+            'access_mode' => 'read_write',
             'is_system'   => false,
             'users_count' => 0,
         ],

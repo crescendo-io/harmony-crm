@@ -253,7 +253,7 @@ function harmony_crm_ajax_get_tasks_list(): void
     wp_send_json_success(array_merge([
         'tasks'            => harmony_crm_collect_tasks_list($mine_only),
         'assignable_users' => harmony_crm_get_assignable_users(),
-    ], harmony_crm_get_data_scope_payload_for_client()));
+    ], harmony_crm_get_data_scope_payload_for_client(), harmony_crm_get_access_mode_payload_for_client()));
 }
 
 /**
@@ -767,7 +767,7 @@ function harmony_crm_delete_contact_task(string $contact_id_raw, string $task_id
 
 function harmony_crm_ajax_delete_contact_task(): void
 {
-    harmony_crm_assert_pipeline_ajax_request('tasks');
+    harmony_crm_assert_pipeline_write_ajax_request('tasks');
 
     $contact_id = isset($_POST['contact_id']) ? sanitize_text_field(wp_unslash((string) $_POST['contact_id'])) : '';
     $task_id = isset($_POST['task_id']) ? sanitize_text_field(wp_unslash((string) $_POST['task_id'])) : '';
@@ -781,7 +781,7 @@ function harmony_crm_ajax_delete_contact_task(): void
 
 function harmony_crm_ajax_save_contact_task(): void
 {
-    harmony_crm_assert_pipeline_ajax_request('tasks');
+    harmony_crm_assert_pipeline_write_ajax_request('tasks');
 
     $contact_id = isset($_POST['contact_id']) ? sanitize_text_field(wp_unslash((string) $_POST['contact_id'])) : '';
     $task_id = isset($_POST['task_id']) ? sanitize_text_field(wp_unslash((string) $_POST['task_id'])) : '';
@@ -814,7 +814,7 @@ function harmony_crm_ajax_save_contact_task(): void
 
 function harmony_crm_ajax_create_contact_task(): void
 {
-    harmony_crm_assert_pipeline_ajax_request('tasks');
+    harmony_crm_assert_pipeline_write_ajax_request('tasks');
 
     $contact_id = isset($_POST['contact_id']) ? sanitize_text_field(wp_unslash((string) $_POST['contact_id'])) : '';
 

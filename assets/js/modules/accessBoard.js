@@ -530,6 +530,7 @@ export default function accessBoard(root) {
 
     let permissionLabels = {};
     let dataScopeLabels = {};
+    let accessModeLabels = {};
     try {
         permissionLabels = JSON.parse(rolesRoot.dataset.permissions || '{}');
     } catch {
@@ -539,6 +540,11 @@ export default function accessBoard(root) {
         dataScopeLabels = JSON.parse(rolesRoot.dataset.dataScopes || '{}');
     } catch {
         dataScopeLabels = {};
+    }
+    try {
+        accessModeLabels = JSON.parse(rolesRoot.dataset.accessModes || '{}');
+    } catch {
+        accessModeLabels = {};
     }
 
     const rolesList = rolesRoot.querySelector('[data-access-roles-list]');
@@ -620,7 +626,10 @@ export default function accessBoard(root) {
         renderRolePerms(card, role);
         const scopeEl = card.querySelector('[data-access-role-scope-label]');
         if (scopeEl instanceof HTMLElement) {
-            scopeEl.textContent = dataScopeLabels[role.data_scope] || dataScopeLabels.self || '';
+            const scopePart = dataScopeLabels[role.data_scope] || dataScopeLabels.self || '';
+            const modePart = accessModeLabels[role.access_mode] || accessModeLabels.read_write || '';
+            const parts = [scopePart, modePart].filter(Boolean);
+            scopeEl.textContent = parts.join(' · ');
         }
     };
 
@@ -705,13 +714,33 @@ export default function accessBoard(root) {
         if (scopeSelect instanceof HTMLSelectElement) {
             scopeSelect.value = role.data_scope || 'self';
         }
+        const accessModeSelect = roleForm.querySelector('[data-access-role-access-mode]');
+        if (accessModeSelect instanceof HTMLSelectElement) {
+            accessModeSelect.value = role.access_mode || 'read_write';
+            accessModeSelect.disabled = Boolean(role.permissions?.manage_access);
+        }
+        const manageAccessInput = roleForm.querySelector('[data-access-role-perm="manage_access"]');
+        if (manageAccessInput instanceof HTMLInputElement && accessModeSelect instanceof HTMLSelectElement) {
+            const syncAccessModeLock = () => {
+                if (manageAccessInput.checked) {
+                    accessModeSelect.value = 'read_write';
+                    accessModeSelect.disabled = true;
+                } else {
+                    accessModeSelect.disabled = false;
+                }
+            };
+            manageAccessInput.removeEventListener('change', manageAccessInput._harmonyAccessModeSync);
+            manageAccessInput._harmonyAccessModeSync = syncAccessModeLock;
+            manageAccessInput.addEventListener('change', syncAccessModeLock);
+            syncAccessModeLock();
+        }
         openCrmModal(roleModal, () => nameInput?.focus());
     };
 
     rolesRoot.querySelectorAll('[data-access-role-card]').forEach((card) => bindRoleCard(card));
 
     roleCreateBtn?.addEventListener('click', () => {
-        openRoleModal({ permissions: {} }, true);
+        openRoleModal({ permissions: {}, data_scope: 'self', access_mode: 'read_write' }, true);
     });
 
     rolesRoot.querySelectorAll('[data-access-role-close]').forEach((el) => {
@@ -731,6 +760,7 @@ export default function accessBoard(root) {
             name: formData.get('name'),
             role_slug: formData.get('role_slug'),
             data_scope: formData.get('data_scope'),
+            access_mode: formData.get('access_mode'),
         };
         formData.forEach((value, key) => {
             if (key.startsWith('perm_')) {

@@ -909,11 +909,7 @@ function harmony_crm_get_custom_field_def_by_id(string $field_id): ?array
 
 function harmony_crm_assert_contact_custom_field_ajax_request(): void
 {
-    check_ajax_referer('harmony_crm_contacts', 'nonce');
-
-    if (!is_user_logged_in() || !current_user_can('edit_posts')) {
-        wp_send_json_error(['message' => __('Non autorisé.', 'default')], 403);
-    }
+    harmony_crm_assert_pipeline_write_ajax_request('contacts');
 }
 
 /**
@@ -1021,11 +1017,7 @@ function harmony_crm_assert_custom_fields_admin_ajax(): void
  */
 function harmony_crm_ajax_get_contact_custom_field_defs(): void
 {
-    check_ajax_referer('harmony_crm_contacts', 'nonce');
-
-    if (!is_user_logged_in() || !current_user_can('edit_posts')) {
-        wp_send_json_error(['message' => __('Non autorisé.', 'default')], 403);
-    }
+    harmony_crm_assert_pipeline_ajax_request('contacts');
 
     wp_send_json_success([
         'custom_field_defs' => harmony_crm_get_contact_custom_field_defs(),
