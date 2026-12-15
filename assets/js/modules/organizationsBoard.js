@@ -39,6 +39,14 @@ export default function organizationsBoard(board) {
     const contactsList = detailModal?.querySelector('[data-organization-contacts-list]');
     const contactsEmpty = detailModal?.querySelector('[data-organization-contacts-empty]');
     const contactsStatus = detailModal?.querySelector('[data-organization-contacts-status]');
+    const canEditCrm = board.dataset.canEdit === '1';
+    const contactCreateOpenBtn = detailModal?.querySelector('[data-organization-contact-create-open]');
+    const contactCreatePanel = detailModal?.querySelector('[data-organization-contact-create-panel]');
+    const contactCreateHint = detailModal?.querySelector('[data-organization-contact-create-hint]');
+    const contactCreateForm = detailModal?.querySelector('[data-organization-contact-create-form]');
+    const contactCreateFeedback = detailModal?.querySelector('[data-organization-contact-create-feedback]');
+    const contactCreateSubmitBtn = detailModal?.querySelector('[data-organization-contact-create-submit]');
+    const contactCreateCancelBtn = detailModal?.querySelector('[data-organization-contact-create-cancel]');
 
     const mailExchangesList = detailModal?.querySelector('[data-organization-mail-exchanges-list]');
     const mailExchangesEmpty = detailModal?.querySelector('[data-organization-mail-exchanges-empty]');
@@ -500,6 +508,70 @@ export default function organizationsBoard(board) {
         });
     };
 
+    const setContactCreateFeedback = (message = '', variant = 'error') => {
+        if (!(contactCreateFeedback instanceof HTMLElement)) {
+            return;
+        }
+        if (!message) {
+            contactCreateFeedback.hidden = true;
+            contactCreateFeedback.textContent = '';
+            contactCreateFeedback.classList.remove('contact-detail-modal__feedback--success');
+            return;
+        }
+        contactCreateFeedback.hidden = false;
+        contactCreateFeedback.textContent = message;
+        contactCreateFeedback.classList.toggle('contact-detail-modal__feedback--success', variant === 'success');
+    };
+
+    const resetOrganizationContactCreateForm = () => {
+        if (contactCreateForm instanceof HTMLElement) {
+            contactCreateForm.querySelectorAll('input, select, textarea').forEach((field) => {
+                if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
+                    field.value = '';
+                } else if (field instanceof HTMLSelectElement && field.options.length > 0) {
+                    field.selectedIndex = 0;
+                }
+            });
+        }
+        setContactCreateFeedback();
+    };
+
+    const closeOrganizationContactCreate = () => {
+        if (contactCreatePanel instanceof HTMLElement) {
+            contactCreatePanel.hidden = true;
+        }
+        if (contactCreateOpenBtn instanceof HTMLButtonElement) {
+            const orgId = idInput instanceof HTMLInputElement ? idInput.value.trim() : '';
+            contactCreateOpenBtn.hidden = orgId === '';
+        }
+        resetOrganizationContactCreateForm();
+    };
+
+    const openOrganizationContactCreate = () => {
+        if (contactCreatePanel instanceof HTMLElement) {
+            contactCreatePanel.hidden = false;
+        }
+        if (contactCreateOpenBtn instanceof HTMLButtonElement) {
+            contactCreateOpenBtn.hidden = true;
+        }
+        contactCreateForm?.querySelector('[data-organization-contact-create-name]')?.focus();
+    };
+
+    const syncOrganizationContactCreatePanel = (org) => {
+        if (!canEditCrm) {
+            return;
+        }
+        const orgId = org?.id ? String(org.id).trim() : '';
+        const hasId = orgId !== '';
+        closeOrganizationContactCreate();
+        if (contactCreateOpenBtn instanceof HTMLButtonElement) {
+            contactCreateOpenBtn.hidden = !hasId;
+        }
+        if (contactCreateHint instanceof HTMLElement) {
+            contactCreateHint.hidden = hasId;
+        }
+    };
+
     const resetContactsPanel = () => {
         contactsLoadedForId = '';
         if (contactsList instanceof HTMLElement) {
@@ -512,6 +584,7 @@ export default function organizationsBoard(board) {
             contactsStatus.hidden = true;
             contactsStatus.textContent = '';
         }
+        resetOrganizationContactCreateForm();
     };
 
     const resetOrgFinancesPanel = () => {
@@ -852,9 +925,10 @@ export default function organizationsBoard(board) {
             deleteBtn.hidden = !id;
         }
         syncSavedOnlyTabs(Boolean(id));
+        resetContactsPanel();
+        syncOrganizationContactCreatePanel(org);
         syncHero(org);
         syncOverview(org);
-        resetContactsPanel();
         resetMailExchangesPanel();
         resetOrgFinancesPanel();
     };
@@ -1047,6 +1121,90 @@ export default function organizationsBoard(board) {
                 saveBtn.disabled = false;
             }
         }
+    });
+
+    const submitOrganizationContactCreate = async () => {
+        if (!(contactCreateForm instanceof HTMLElement)) {
+            return;
+        }
+        if (!(idInput instanceof HTMLInputElement) || !idInput.value.trim()) {
+            setContactCreateFeedback('Enregistrez l’organisation avant de créer un contact.');
+            return;
+        }
+
+        const nameInput = contactCreateForm.querySelector('[data-organization-contact-create-name]');
+        const emailInput = contactCreateForm.querySelector('[data-organization-contact-create-email]');
+        const phoneInput = contactCreateForm.querySelector('[data-organization-contact-create-phone]');
+        const stageInput = contactCreateForm.querySelector('[data-organization-contact-create-stage]');
+        const name = nameInput instanceof HTMLInputElement ? nameInput.value.trim() : '';
+        if (name === '') {
+            setContactCreateFeedback('Le nom est obligatoire.');
+            nameInput?.focus();
+            return;
+        }
+
+        setContactCreateFeedback();
+        if (contactCreateSubmitBtn instanceof HTMLButtonElement) {
+            contactCreateSubmitBtn.disabled = true;
+        }
+
+        try {
+            const data = await crmRequest('harmony_create_contact', {
+                organization_id: idInput.value.trim(),
+                name,
+                email: emailInput instanceof HTMLInputElement ? emailInput.value.trim() : '',
+                phone: phoneInput instanceof HTMLInputElement ? phoneInput.value.trim() : '',
+                stage: stageInput instanceof HTMLSelectElement ? stageInput.value : '',
+            });
+            closeOrganizationContactCreate();
+            setDetailFeedback(data.message || 'Contact créé.', 'success');
+            contactsLoadedForId = '';
+            await loadOrganizationContacts(idInput.value.trim());
+            try {
+                const orgData = await crmRequest('harmony_get_organization', { organization_id: idInput.value.trim() });
+                if (orgData.organization) {
+                    currentOrganization = orgData.organization;
+                    syncOverview(orgData.organization);
+                }
+            } catch {
+                // ignore overview refresh errors
+            }
+        } catch (error) {
+            const message = error instanceof Error && error.message !== 'request_failed'
+                ? error.message
+                : 'Création impossible.';
+            setContactCreateFeedback(message);
+        } finally {
+            if (contactCreateSubmitBtn instanceof HTMLButtonElement) {
+                contactCreateSubmitBtn.disabled = false;
+            }
+        }
+    };
+
+    contactCreateOpenBtn?.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openOrganizationContactCreate();
+    });
+
+    contactCreateCancelBtn?.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        closeOrganizationContactCreate();
+    });
+
+    contactCreateSubmitBtn?.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        submitOrganizationContactCreate();
+    });
+
+    contactCreateForm?.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' || !(event.target instanceof HTMLInputElement)) {
+            return;
+        }
+        event.preventDefault();
+        submitOrganizationContactCreate();
     });
 
     deleteBtn?.addEventListener('click', async () => {

@@ -9,6 +9,9 @@ $list_page = max(1, (int) ($list['page'] ?? 1));
 $list_total_pages = max(1, (int) ($list['total_pages'] ?? 1));
 $contacts_url = harmony_crm_get_contacts_page_url();
 $can_view_finances = harmony_crm_current_user_can_view('finances');
+$can_edit_crm = harmony_crm_current_user_can_edit_crm();
+$contact_pipeline_stages = harmony_crm_get_contact_pipeline_stages();
+$first_contact_stage = harmony_crm_get_first_pipeline_stage_slug();
 ?>
 
 <div
@@ -19,27 +22,38 @@ $can_view_finances = harmony_crm_current_user_can_view('finances');
     data-count-singular="<?php echo esc_attr(__('%d organisation', 'default')); ?>"
     data-count-plural="<?php echo esc_attr(__('%d organisations', 'default')); ?>"
     data-contacts-url="<?php echo esc_url($contacts_url); ?>"
+    data-can-edit="<?php echo $can_edit_crm ? '1' : '0'; ?>"
     data-initial-page="<?php echo esc_attr((string) $list_page); ?>"
     data-total-pages="<?php echo esc_attr((string) $list_total_pages); ?>"
     role="region"
     aria-label="<?php esc_attr_e('Liste des organisations', 'default'); ?>"
 >
     <header class="organizations-board__toolbar">
-        <div class="organizations-board__summary">
-            <p class="organizations-board__count" data-organizations-count>
-                <?php
-                printf(
-                    esc_html(_n('%d organisation', '%d organisations', $total, 'default')),
-                    $total
-                );
-                ?>
-            </p>
+        <div class="organizations-board__toolbar-row organizations-board__toolbar-row--primary">
+            <div class="organizations-board__summary">
+                <p class="organizations-board__count" data-organizations-count>
+                    <?php
+                    printf(
+                        esc_html(_n('%d organisation', '%d organisations', $total, 'default')),
+                        $total
+                    );
+                    ?>
+                </p>
+                <label class="organizations-board__filter organizations-board__filter--all">
+                    <input type="checkbox" class="organizations-board__show-all" data-organizations-show-all value="1">
+                    <span><?php esc_html_e('Afficher toutes les organisations', 'default'); ?></span>
+                </label>
+            </div>
+            <div class="organizations-board__toolbar-actions">
+                <button type="button" class="crm-modal__btn crm-modal__btn--ghost" data-organizations-sync>
+                    <?php esc_html_e('Synchronisation des organisations', 'default'); ?>
+                </button>
+                <button type="button" class="organizations-board__cta crm-modal__btn crm-modal__btn--primary" data-organization-create>
+                    <?php esc_html_e('Nouvelle organisation', 'default'); ?>
+                </button>
+            </div>
         </div>
-        <div class="organizations-board__toolbar-actions">
-            <label class="organizations-board__filter organizations-board__filter--all">
-                <input type="checkbox" class="organizations-board__show-all" data-organizations-show-all value="1">
-                <span><?php esc_html_e('Afficher toutes les organisations', 'default'); ?></span>
-            </label>
+        <div class="organizations-board__toolbar-row organizations-board__toolbar-row--search">
             <label class="organizations-board__search">
                 <span class="organizations-board__search-label"><?php esc_html_e('Rechercher', 'default'); ?></span>
                 <input
@@ -51,12 +65,6 @@ $can_view_finances = harmony_crm_current_user_can_view('finances');
                     data-organizations-search
                 >
             </label>
-            <button type="button" class="crm-modal__btn crm-modal__btn--ghost" data-organizations-sync>
-                <?php esc_html_e('Synchronisation des organisations', 'default'); ?>
-            </button>
-            <button type="button" class="organizations-board__cta crm-modal__btn crm-modal__btn--primary" data-organization-create>
-                <?php esc_html_e('Nouvelle organisation', 'default'); ?>
-            </button>
         </div>
         <p class="organizations-board__sync-feedback contact-detail-modal__feedback contact-detail-modal__feedback--muted" data-organizations-sync-feedback hidden role="status"></p>
     </header>
@@ -225,11 +233,65 @@ $can_view_finances = harmony_crm_current_user_can_view('finances');
                         <p class="organization-contacts__intro">
                             <?php esc_html_e('Contacts rattachés par lien organisation, entreprise ou domaine d’e-mail professionnel.', 'default'); ?>
                         </p>
+                        <?php if ($can_edit_crm) : ?>
+                            <p class="organization-contacts__create-hint" data-organization-contact-create-hint>
+                                <?php esc_html_e('Enregistrez l’organisation avant de créer un contact rattaché.', 'default'); ?>
+                            </p>
+                        <?php endif; ?>
                         <p class="organization-contacts__status" data-organization-contacts-status hidden></p>
                         <p class="organization-contacts__empty" data-organization-contacts-empty hidden>
                             <?php esc_html_e('Aucun contact lié à cette organisation pour le moment.', 'default'); ?>
                         </p>
                         <ul class="organization-contacts__list" data-organization-contacts-list></ul>
+                        <?php if ($can_edit_crm) : ?>
+                            <button
+                                type="button"
+                                class="organization-contacts__add-contact"
+                                data-organization-contact-create-open
+                                hidden
+                            >
+                                <span class="organization-contacts__add-contact-label"><?php esc_html_e('Ajouter un contact', 'default'); ?></span>
+                                <span class="organization-contacts__add-contact-icon" aria-hidden="true">+</span>
+                            </button>
+                            <div class="organization-contacts__create" data-organization-contact-create-panel hidden>
+                                <h3 class="organization-contacts__create-title"><?php esc_html_e('Nouveau contact', 'default'); ?></h3>
+                                <div class="organization-contacts__create-form" data-organization-contact-create-form>
+                                    <div class="organization-contacts__create-grid">
+                                        <p class="crm-field crm-field--full">
+                                            <label class="crm-field__label" for="organization-contact-create-name"><?php esc_html_e('Nom complet', 'default'); ?></label>
+                                            <input class="crm-field__input" type="text" id="organization-contact-create-name" maxlength="120" autocomplete="name" data-organization-contact-create-name required>
+                                        </p>
+                                        <p class="crm-field">
+                                            <label class="crm-field__label" for="organization-contact-create-email"><?php esc_html_e('E-mail', 'default'); ?></label>
+                                            <input class="crm-field__input" type="email" id="organization-contact-create-email" maxlength="120" autocomplete="email" data-organization-contact-create-email>
+                                        </p>
+                                        <p class="crm-field">
+                                            <label class="crm-field__label" for="organization-contact-create-phone"><?php esc_html_e('Téléphone', 'default'); ?></label>
+                                            <input class="crm-field__input" type="tel" id="organization-contact-create-phone" maxlength="40" autocomplete="tel" data-organization-contact-create-phone>
+                                        </p>
+                                        <p class="crm-field crm-field--full">
+                                            <label class="crm-field__label" for="organization-contact-create-stage"><?php esc_html_e('Étape du pipeline', 'default'); ?></label>
+                                            <select class="crm-field__input crm-field__select" id="organization-contact-create-stage" data-organization-contact-create-stage>
+                                                <?php foreach ($contact_pipeline_stages as $stage_slug => $stage_label) : ?>
+                                                    <option value="<?php echo esc_attr($stage_slug); ?>"<?php selected($stage_slug, $first_contact_stage); ?>>
+                                                        <?php echo esc_html($stage_label); ?>
+                                                    </option>
+                                                <?php endforeach; ?>
+                                            </select>
+                                        </p>
+                                    </div>
+                                    <p class="organization-contacts__create-actions">
+                                        <button type="button" class="crm-modal__btn crm-modal__btn--ghost" data-organization-contact-create-cancel>
+                                            <?php esc_html_e('Annuler', 'default'); ?>
+                                        </button>
+                                        <button type="button" class="crm-modal__btn crm-modal__btn--primary" data-organization-contact-create-submit>
+                                            <?php esc_html_e('Créer le contact', 'default'); ?>
+                                        </button>
+                                    </p>
+                                    <p class="contact-detail-modal__feedback" data-organization-contact-create-feedback hidden role="alert"></p>
+                                </div>
+                            </div>
+                        <?php endif; ?>
                     </div>
                 </section>
 

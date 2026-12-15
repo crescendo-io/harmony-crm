@@ -64,9 +64,11 @@ $render_contact_custom_fields_group = static function (string $tab, string $modi
                 <?php esc_html_e('Importer Gmail (.mbox)', 'default'); ?>
             </button>
         <?php endif; ?>
-        <button class="contacts-board__cta" type="button" disabled>
-            <?php esc_html_e('Nouveau contact', 'default'); ?>
-        </button>
+        <?php if (current_user_can('edit_posts')) : ?>
+            <button type="button" class="contacts-board__cta crm-modal__btn crm-modal__btn--primary" data-contact-create>
+                <?php esc_html_e('Nouveau contact', 'default'); ?>
+            </button>
+        <?php endif; ?>
         <button
             type="button"
             class="contacts-board__add-column-toggle crm-tooltip"
@@ -301,7 +303,7 @@ $contact_priorities = harmony_crm_get_contact_priorities();
                 <?php esc_html_e('Commercial', 'default'); ?>
             </button>
             <?php if ($can_view_finances) : ?>
-                <button type="button" class="contact-tabs__tab" role="tab" aria-selected="false" data-contact-tab="finances" id="contact-tab-finances">
+                <button type="button" class="contact-tabs__tab" role="tab" aria-selected="false" data-contact-tab="finances" id="contact-tab-finances" data-contact-tab-saved-only>
                     <?php esc_html_e('Devis & factures', 'default'); ?>
                 </button>
             <?php endif; ?>
@@ -311,7 +313,7 @@ $contact_priorities = harmony_crm_get_contact_priorities();
             <button type="button" class="contact-tabs__tab" role="tab" aria-selected="false" data-contact-tab="notes" id="contact-tab-notes">
                 <?php esc_html_e('Notes', 'default'); ?>
             </button>
-            <button type="button" class="contact-tabs__tab" role="tab" aria-selected="false" data-contact-tab="exchanges" id="contact-tab-exchanges">
+            <button type="button" class="contact-tabs__tab" role="tab" aria-selected="false" data-contact-tab="exchanges" id="contact-tab-exchanges" data-contact-tab-saved-only>
                 <?php esc_html_e('Historique des échanges', 'default'); ?>
             </button>
         </div>

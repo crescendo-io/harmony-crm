@@ -2207,6 +2207,124 @@ function harmony_crm_ajax_get_contacts_column_chunk(): void
 add_action('wp_ajax_harmony_get_contacts_column_chunk', 'harmony_crm_ajax_get_contacts_column_chunk');
 
 /**
+ * Brouillon de fiche pour création manuelle (modale contact).
+ *
+ * @param array<string, mixed> $overrides
+ * @return array<string, mixed>
+ */
+function harmony_crm_build_new_contact_draft(array $overrides = []): array
+{
+    $stage = harmony_crm_get_first_pipeline_stage_slug();
+    $base = harmony_crm_apply_contact_profile_defaults(array_merge([
+        'id'         => '',
+        'name'       => '',
+        'company'    => '',
+        'email'      => '',
+        'phone'      => '',
+        'notes'      => '',
+        'stage'      => $stage,
+        'updated_at' => current_time('mysql'),
+    ], $overrides));
+
+    $formatted = harmony_crm_format_contact_detail($base);
+    $formatted = harmony_crm_append_contact_tasks_to_detail($formatted, []);
+    $formatted['is_demo'] = false;
+    $formatted['stages'] = harmony_crm_get_contact_pipeline_stages();
+
+    return $formatted;
+}
+
+/**
+ * @return array{error?: array{message: string, status: int}, fields?: array{name: string, stage: string, company: string, email: string, phone: string, notes: string, profile: array<string, string>}}
+ */
+function harmony_crm_parse_contact_write_request(): array
+{
+    $name = isset($_POST['name']) ? sanitize_text_field(wp_unslash((string) $_POST['name'])) : '';
+    $name = trim($name);
+    if ($name === '') {
+        return [
+            'error' => [
+                'message' => __('Le nom est obligatoire.', 'default'),
+                'status'  => 400,
+            ],
+        ];
+    }
+
+    $stages = array_keys(harmony_crm_get_contact_pipeline_stages());
+    $stage = isset($_POST['stage']) ? sanitize_text_field(wp_unslash((string) $_POST['stage'])) : harmony_crm_get_first_pipeline_stage_slug();
+    if (!in_array($stage, $stages, true)) {
+        $stage = harmony_crm_get_first_pipeline_stage_slug();
+    }
+
+    $profile = [];
+    foreach (array_keys(harmony_crm_contact_profile_defaults()) as $key) {
+        if ($key === 'next_action' || $key === 'next_action_date') {
+            continue;
+        }
+        $profile[$key] = isset($_POST[$key]) ? (string) wp_unslash((string) $_POST[$key]) : '';
+    }
+
+    return [
+        'fields' => [
+            'name'    => $name,
+            'stage'   => $stage,
+            'company' => isset($_POST['company']) ? sanitize_text_field(wp_unslash((string) $_POST['company'])) : '',
+            'email'   => isset($_POST['email']) ? sanitize_email(wp_unslash((string) $_POST['email'])) : '',
+            'phone'   => isset($_POST['phone']) ? sanitize_text_field(wp_unslash((string) $_POST['phone'])) : '',
+            'notes'   => isset($_POST['notes']) ? sanitize_textarea_field(wp_unslash((string) $_POST['notes'])) : '',
+            'profile' => $profile,
+        ],
+    ];
+}
+
+/**
+ * @param array{name: string, stage: string, company: string, email: string, phone: string, notes: string, profile: array<string, string>} $fields
+ */
+function harmony_crm_apply_contact_write_fields_to_post(int $contact_id, array $fields): void
+{
+    if ($contact_id <= 0) {
+        return;
+    }
+
+    wp_update_post([
+        'ID'                => $contact_id,
+        'post_title'        => $fields['name'],
+        'post_modified'     => current_time('mysql'),
+        'post_modified_gmt' => current_time('mysql', true),
+    ]);
+
+    update_post_meta($contact_id, '_harmony_stage', $fields['stage']);
+    update_post_meta($contact_id, '_harmony_company', $fields['company']);
+    update_post_meta($contact_id, '_harmony_email', $fields['email']);
+    update_post_meta($contact_id, '_harmony_phone', $fields['phone']);
+    update_post_meta($contact_id, '_harmony_notes', $fields['notes']);
+    harmony_crm_save_contact_profile_meta($contact_id, $fields['profile']);
+}
+
+function harmony_crm_assert_create_contact_ajax_request(int $organization_id): void
+{
+    check_ajax_referer('harmony_crm_contacts', 'nonce');
+
+    if (!is_user_logged_in()) {
+        wp_send_json_error(['message' => __('Non autorisé.', 'default')], 403);
+    }
+
+    harmony_crm_assert_crm_write_ajax_request();
+
+    if ($organization_id > 0) {
+        if (!harmony_crm_current_user_can_view('organisations')) {
+            wp_send_json_error(['message' => __('Non autorisé.', 'default')], 403);
+        }
+
+        return;
+    }
+
+    if (!harmony_crm_current_user_can_view('contacts')) {
+        wp_send_json_error(['message' => __('Non autorisé.', 'default')], 403);
+    }
+}
+
+/**
  * Endpoint AJAX : fiche contact (modale).
  */
 function harmony_crm_ajax_get_contact(): void
@@ -2214,6 +2332,14 @@ function harmony_crm_ajax_get_contact(): void
     harmony_crm_assert_pipeline_ajax_request('contacts');
 
     $contact_id = isset($_POST['contact_id']) ? sanitize_text_field(wp_unslash((string) $_POST['contact_id'])) : '';
+
+    if ($contact_id === 'new') {
+        harmony_crm_assert_pipeline_write_ajax_request('contacts');
+        harmony_crm_send_contacts_board_success(['contact' => harmony_crm_build_new_contact_draft()]);
+
+        return;
+    }
+
     $contact = harmony_crm_get_contact_detail($contact_id);
 
     if ($contact === null) {
@@ -2223,6 +2349,75 @@ function harmony_crm_ajax_get_contact(): void
     harmony_crm_send_contacts_board_success(['contact' => $contact]);
 }
 add_action('wp_ajax_harmony_get_contact', 'harmony_crm_ajax_get_contact');
+
+/**
+ * Endpoint AJAX : création d’un contact (modale contact ou organisation).
+ */
+function harmony_crm_ajax_create_contact(): void
+{
+    $organization_id = isset($_POST['organization_id']) ? (int) $_POST['organization_id'] : 0;
+    harmony_crm_assert_create_contact_ajax_request($organization_id);
+
+    if ($organization_id > 0) {
+        if (get_post_type($organization_id) !== HARMONY_CRM_ORGANIZATION_POST_TYPE) {
+            wp_send_json_error(['message' => __('Organisation introuvable.', 'default')], 404);
+        }
+        if (
+            !harmony_crm_user_has_custom_crm_role()
+            && !current_user_can('edit_post', $organization_id)
+        ) {
+            wp_send_json_error(['message' => __('Non autorisé.', 'default')], 403);
+        }
+    }
+
+    $parsed = harmony_crm_parse_contact_write_request();
+    if (isset($parsed['error'])) {
+        wp_send_json_error(['message' => $parsed['error']['message']], (int) $parsed['error']['status']);
+    }
+
+    /** @var array{name: string, stage: string, company: string, email: string, phone: string, notes: string, profile: array<string, string>} $fields */
+    $fields = $parsed['fields'];
+
+    $post_id = wp_insert_post([
+        'post_type'   => HARMONY_CRM_CONTACT_POST_TYPE,
+        'post_status' => 'publish',
+        'post_title'  => $fields['name'],
+    ], true);
+
+    if (is_wp_error($post_id)) {
+        wp_send_json_error(['message' => __('Impossible de créer le contact.', 'default')], 500);
+    }
+
+    $post_id = (int) $post_id;
+    harmony_crm_apply_contact_write_fields_to_post($post_id, $fields);
+
+    if (isset($_POST['tasks'])) {
+        harmony_crm_save_contact_tasks($post_id, harmony_crm_decode_contact_tasks_request());
+    }
+
+    harmony_crm_persist_contact_custom_fields_from_request((string) $post_id);
+
+    if ($organization_id > 0 && function_exists('harmony_crm_link_contacts_to_organization')) {
+        harmony_crm_link_contacts_to_organization(
+            [$post_id],
+            $organization_id,
+            get_the_title($organization_id)
+        );
+    }
+
+    harmony_crm_bump_board_revision();
+
+    $contact = harmony_crm_get_contact_detail((string) $post_id);
+    if ($contact === null) {
+        wp_send_json_error(['message' => __('Contact introuvable.', 'default')], 404);
+    }
+
+    harmony_crm_send_contacts_board_success([
+        'contact' => $contact,
+        'message' => __('Contact créé.', 'default'),
+    ]);
+}
+add_action('wp_ajax_harmony_create_contact', 'harmony_crm_ajax_create_contact');
 
 /**
  * Endpoint AJAX : mise à jour fiche contact.
@@ -2256,44 +2451,15 @@ function harmony_crm_ajax_update_contact(): void
 
     harmony_crm_assert_can_edit_crm_contact($contact_id_raw);
 
-    $name = isset($_POST['name']) ? sanitize_text_field(wp_unslash((string) $_POST['name'])) : '';
-    $name = trim($name);
-    if ($name === '') {
-        wp_send_json_error(['message' => __('Le nom est obligatoire.', 'default')], 400);
+    $parsed = harmony_crm_parse_contact_write_request();
+    if (isset($parsed['error'])) {
+        wp_send_json_error(['message' => $parsed['error']['message']], (int) $parsed['error']['status']);
     }
 
-    $stages = array_keys(harmony_crm_get_contact_pipeline_stages());
-    $stage = isset($_POST['stage']) ? sanitize_text_field(wp_unslash((string) $_POST['stage'])) : harmony_crm_get_first_pipeline_stage_slug();
-    if (!in_array($stage, $stages, true)) {
-        $stage = harmony_crm_get_first_pipeline_stage_slug();
-    }
+    /** @var array{name: string, stage: string, company: string, email: string, phone: string, notes: string, profile: array<string, string>} $fields */
+    $fields = $parsed['fields'];
 
-    $company = isset($_POST['company']) ? sanitize_text_field(wp_unslash((string) $_POST['company'])) : '';
-    $email = isset($_POST['email']) ? sanitize_email(wp_unslash((string) $_POST['email'])) : '';
-    $phone = isset($_POST['phone']) ? sanitize_text_field(wp_unslash((string) $_POST['phone'])) : '';
-    $notes = isset($_POST['notes']) ? sanitize_textarea_field(wp_unslash((string) $_POST['notes'])) : '';
-
-    wp_update_post([
-        'ID'                => $contact_id,
-        'post_title'        => $name,
-        'post_modified'     => current_time('mysql'),
-        'post_modified_gmt' => current_time('mysql', true),
-    ]);
-
-    update_post_meta($contact_id, '_harmony_stage', $stage);
-    update_post_meta($contact_id, '_harmony_company', $company);
-    update_post_meta($contact_id, '_harmony_email', $email);
-    update_post_meta($contact_id, '_harmony_phone', $phone);
-    update_post_meta($contact_id, '_harmony_notes', $notes);
-
-    $profile = [];
-    foreach (array_keys(harmony_crm_contact_profile_defaults()) as $key) {
-        if ($key === 'next_action' || $key === 'next_action_date') {
-            continue;
-        }
-        $profile[$key] = isset($_POST[$key]) ? (string) wp_unslash((string) $_POST[$key]) : '';
-    }
-    harmony_crm_save_contact_profile_meta($contact_id, $profile);
+    harmony_crm_apply_contact_write_fields_to_post($contact_id, $fields);
 
     if (isset($_POST['tasks'])) {
         harmony_crm_save_contact_tasks($contact_id, harmony_crm_decode_contact_tasks_request());

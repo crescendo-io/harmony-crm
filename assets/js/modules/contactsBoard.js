@@ -1494,6 +1494,22 @@ export default function contactsBoard(board) {
         }
     };
 
+    const syncContactSavedOnlyTabs = (hasId) => {
+        contactDetailModal?.querySelectorAll('[data-contact-tab-saved-only]').forEach((btn) => {
+            if (!(btn instanceof HTMLButtonElement)) {
+                return;
+            }
+            btn.hidden = !hasId;
+            btn.disabled = !hasId;
+        });
+    };
+
+    const syncContactSaveLabel = (isNew) => {
+        if (contactSaveBtn instanceof HTMLButtonElement) {
+            contactSaveBtn.textContent = isNew ? 'Créer le contact' : 'Enregistrer';
+        }
+    };
+
     const activateContactTab = (tabId) => {
         if (!contactDetailModal) {
             return;
@@ -1954,6 +1970,7 @@ export default function contactsBoard(board) {
         }
 
         const isDemo = Boolean(contact.is_demo);
+        const isNew = String(contact.id || '').trim() === '';
         if (contactDemoNotice instanceof HTMLElement) {
             contactDemoNotice.hidden = !isDemo;
         }
@@ -1962,7 +1979,18 @@ export default function contactsBoard(board) {
             const canDelete = !isDemo && id !== '' && !id.startsWith('demo-');
             contactDeleteBtn.hidden = !canDelete;
         }
-        setContactFormReadonly(isDemo, { allowCustomFields: isDemo });
+        syncContactSavedOnlyTabs(!isNew);
+        syncContactSaveLabel(isNew);
+        setContactFormReadonly(isDemo && !isNew, { allowCustomFields: isDemo });
+        if (isNew) {
+            setContactFormReadonly(false);
+            if (contactHeroName) {
+                contactHeroName.textContent = 'Nouveau contact';
+            }
+            if (contactHeroUpdated) {
+                contactHeroUpdated.textContent = '';
+            }
+        }
     };
 
     const removeContactFromBoard = (contactId) => {
@@ -2073,6 +2101,48 @@ export default function contactsBoard(board) {
         });
     };
 
+    const openNewContactModal = async (prefill = {}, trigger = null) => {
+        if (!(contactDetailModal instanceof HTMLElement)) {
+            return;
+        }
+
+        lastContactModalFocus = trigger instanceof HTMLElement ? trigger : null;
+        const loadToken = ++contactLoadToken;
+
+        openCrmModal(contactDetailModal);
+        setContactFeedback();
+        if (contactDeleteBtn instanceof HTMLButtonElement) {
+            contactDeleteBtn.hidden = true;
+        }
+        if (contactDemoNotice instanceof HTMLElement) {
+            contactDemoNotice.hidden = true;
+        }
+        activateContactTab('identity');
+        resetMailExchangesPanel();
+        resetContactFinancesPanel();
+
+        try {
+            const data = await crmRequest('harmony_get_contact', { contact_id: 'new' });
+            if (loadToken !== contactLoadToken || contactDetailModal.hidden) {
+                return;
+            }
+            if (!data.contact) {
+                throw new Error('contact_missing');
+            }
+            fillContactForm({ ...data.contact, ...prefill });
+            contactForm?.querySelector('#contact-detail-name')?.focus();
+        } catch (error) {
+            if (loadToken !== contactLoadToken) {
+                return;
+            }
+            const message = error instanceof Error && error.message !== 'request_failed'
+                ? error.message
+                : 'Impossible d’ouvrir le formulaire.';
+            setContactFeedback(message);
+            setContactFormReadonly(true);
+        }
+    };
+
     const openContactDetailModal = async (contactId, trigger) => {
         if (!(contactDetailModal instanceof HTMLElement) || !contactId) {
             return;
@@ -2132,7 +2202,16 @@ export default function contactsBoard(board) {
         }
 
         let card = findContactCard(contact.id);
-        if (!(card instanceof HTMLElement)) {
+        const isNewCard = !(card instanceof HTMLElement);
+        if (isNewCard) {
+            targetList.querySelector('.contacts-board__empty')?.remove();
+            card = createContactCard(contact);
+            const topsTarget = snapshotCardTops(targetList);
+            insertCardAtTop(targetList, card);
+            playReflowAnimation(targetList, topsTarget);
+            markCardLanded(card);
+            updateColumnBadge(targetList);
+            incrementTotalCount();
             return;
         }
 
@@ -3147,6 +3226,12 @@ export default function contactsBoard(board) {
         }
     };
 
+    const incrementTotalCount = () => {
+        const match = countEl?.textContent?.match(/\d+/);
+        const current = match ? parseInt(match[0], 10) : 0;
+        updateTotalCount(Number.isFinite(current) ? current + 1 : 1);
+    };
+
     const isRemoteSyncPaused = () => {
         if (draggedCard || pointerOnCard || syncInFlight) {
             return true;
@@ -3585,6 +3670,14 @@ export default function contactsBoard(board) {
         }
     });
 
+    board.closest('.contacts-page')?.querySelector('[data-contact-create]')?.addEventListener('click', (event) => {
+        if (!(event.target instanceof HTMLButtonElement)) {
+            return;
+        }
+        event.preventDefault();
+        openNewContactModal({}, event.target);
+    });
+
     board.addEventListener('click', (event) => {
         if (blockCardClick || !(event.target instanceof Element)) {
             return;
@@ -3953,8 +4046,11 @@ export default function contactsBoard(board) {
 
         const activeTab = getActiveContactTab();
 
+        const isCreate = contactId === '';
+        const ajaxAction = isCreate ? 'harmony_create_contact' : 'harmony_update_contact';
+
         try {
-            const data = await crmRequest('harmony_update_contact', payload);
+            const data = await crmRequest(ajaxAction, payload);
 
             if (data.contact) {
                 fillContactForm(data.contact, { preserveTab: true });
@@ -3962,7 +4058,7 @@ export default function contactsBoard(board) {
                 applyContactToBoard(data.contact);
                 const successMessage = typeof data.message === 'string' && data.message !== ''
                     ? data.message
-                    : 'Contact enregistré.';
+                    : (isCreate ? 'Contact créé.' : 'Contact enregistré.');
                 setContactFeedback(successMessage, 'success');
             }
         } catch (error) {
