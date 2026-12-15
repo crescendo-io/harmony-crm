@@ -167,6 +167,7 @@ function harmony_crm_get_permission_definitions(): array
         'contacts'      => __('Contacts', 'default'),
         'tasks'         => __('Tâches', 'default'),
         'agenda'        => __('Agenda', 'default'),
+        'finances'      => __('Trésorerie', 'default'),
         'reports'       => __('Rapports', 'default'),
         'access'        => __('Droits et accès', 'default'),
     ];
@@ -364,6 +365,7 @@ function harmony_crm_bootstrap_default_custom_roles(): void
                 'contacts'      => true,
                 'tasks'         => true,
                 'agenda'        => true,
+                'finances'      => true,
                 'reports'       => true,
                 'access'        => false,
                 'manage_access' => false,
@@ -381,6 +383,7 @@ function harmony_crm_bootstrap_default_custom_roles(): void
                 'contacts'      => true,
                 'tasks'         => true,
                 'agenda'        => true,
+                'finances'      => false,
                 'reports'       => false,
                 'access'        => false,
                 'manage_access' => false,
@@ -416,6 +419,7 @@ function harmony_crm_register_core_capabilities(): void
         'harmony_crm_view_contacts',
         'harmony_crm_view_tasks',
         'harmony_crm_view_agenda',
+        'harmony_crm_view_finances',
         'harmony_crm_view_reports',
     ];
     foreach (['editor', 'author'] as $role_slug) {
@@ -484,10 +488,16 @@ function harmony_crm_get_access_mode_payload_for_client(): array
     $can_edit = harmony_crm_current_user_can_edit_crm();
     $mode = $can_edit ? 'read_write' : 'read_only';
 
+    $can_view_finances = harmony_crm_current_user_can_view('finances');
+
     return [
         'can_edit_crm'        => $can_edit,
         'access_mode'         => $mode,
         'access_mode_label'   => harmony_crm_get_access_mode_definitions()[$mode] ?? '',
+        'can_view_finances'   => $can_view_finances,
+        'finances_page_url'   => $can_view_finances && function_exists('harmony_crm_get_finances_page_url')
+            ? harmony_crm_get_finances_page_url()
+            : '',
     ];
 }
 
@@ -541,6 +551,7 @@ function harmony_crm_nav_slug_to_permission(string $slug): string
         'contacts'      => 'contacts',
         'taches'        => 'tasks',
         'agenda'        => 'agenda',
+        'tresorerie'    => 'finances',
         'rapports'      => 'reports',
         default         => sanitize_key($slug),
     };

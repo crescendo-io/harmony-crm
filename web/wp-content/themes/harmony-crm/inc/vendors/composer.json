@@ -3,6 +3,7 @@
         "symfony/var-dumper": "^5.4"
     },
     "require": {
-        "timber/timber": "^1.22"
+        "timber/timber": "^1.22",
+        "smalot/pdfparser": "^2.12"
     }
 }

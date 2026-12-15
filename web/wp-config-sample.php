@@ -86,6 +86,18 @@ $table_prefix = 'wp_';
  */
 define('WP_DEBUG', false);
 
+/**
+ * Clé OpenAI (IA CRM) : ne jamais commiter de clé dans ce fichier.
+ * Définir OPENAI_API_KEY dans l’environnement (ex. .docker/.env) ou :
+ * define('HARMONY_CRM_OPENAI_API_KEY', 'sk-…');
+ */
+if (!defined('HARMONY_CRM_OPENAI_API_KEY')) {
+    $harmony_openai_key = getenv('OPENAI_API_KEY');
+    if (is_string($harmony_openai_key) && $harmony_openai_key !== '') {
+        define('HARMONY_CRM_OPENAI_API_KEY', $harmony_openai_key);
+    }
+}
+
 /* C’est tout, ne touchez pas à ce qui suit ! Bonne publication. */
 
 /** Chemin absolu vers le dossier de WordPress. */

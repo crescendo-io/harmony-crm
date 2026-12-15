@@ -86,9 +86,189 @@ function harmony_crm_mbox_parse_date_header(array $headers): int
     return $ts !== false ? $ts : 0;
 }
 
+function harmony_crm_decode_mime_header_value(string $value): string
+{
+    $value = trim($value);
+    if ($value === '') {
+        return '';
+    }
+
+    if (!str_contains($value, '=?')) {
+        return $value;
+    }
+
+    if (function_exists('mb_decode_mimeheader')) {
+        $decoded = @mb_decode_mimeheader($value);
+        if (is_string($decoded) && $decoded !== '' && !str_contains($decoded, '=?')) {
+            return trim(preg_replace('/\s+/u', ' ', $decoded) ?? $decoded);
+        }
+    }
+
+    if (function_exists('iconv_mime_decode')) {
+        $decoded = @iconv_mime_decode($value, ICONV_MIME_DECODE_CONTINUE_ON_ERROR, 'UTF-8');
+        if (is_string($decoded) && $decoded !== '' && !str_contains($decoded, '=?')) {
+            return trim(preg_replace('/\s+/u', ' ', $decoded) ?? $decoded);
+        }
+    }
+
+    $folded = (string) preg_replace('/\s+/', ' ', $value);
+    $decoded = (string) preg_replace_callback(
+        '/=\?([^?]+)\?([BbQq])\?([^?]*)\?=/',
+        static function (array $matches): string {
+            $charset = (string) ($matches[1] ?? 'UTF-8');
+            $encoding = strtoupper((string) ($matches[2] ?? 'B'));
+            $payload = (string) ($matches[3] ?? '');
+            if ($payload === '') {
+                return '';
+            }
+
+            if ($encoding === 'B') {
+                $binary = base64_decode($payload, true);
+            } else {
+                $binary = quoted_printable_decode(str_replace('_', ' ', $payload));
+            }
+
+            if (!is_string($binary) || $binary === '') {
+                return '';
+            }
+
+            if (function_exists('mb_convert_encoding')) {
+                $converted = @mb_convert_encoding($binary, 'UTF-8', $charset);
+                if (is_string($converted) && $converted !== '') {
+                    return $converted;
+                }
+            }
+
+            return $binary;
+        },
+        $folded
+    );
+
+    $decoded = trim(preg_replace('/\s+/u', ' ', $decoded) ?? $decoded);
+
+    return $decoded !== '' ? $decoded : $value;
+}
+
+function harmony_crm_repair_utf8_mojibake(string $text): string
+{
+    if ($text === '') {
+        return '';
+    }
+
+    if (!preg_match('/Ã.|â€|â\x80|\sâ\s/u', $text)) {
+        return $text;
+    }
+
+    static $map = null;
+    if ($map === null) {
+        $map = [
+            'Ã©' => 'é', 'Ã¨' => 'è', 'Ãª' => 'ê', 'Ã«' => 'ë', 'Ã ' => 'à', 'Ã¢' => 'â',
+            'Ã´' => 'ô', 'Ã®' => 'î', 'Ã¯' => 'ï', 'Ã§' => 'ç', 'Ã‰' => 'É', 'Ãˆ' => 'È',
+            'â€"' => '—', 'â€“' => '–', 'â€™' => '’', 'â€œ' => '«', 'â€˜' => '‘',
+        ];
+    }
+
+    $text = str_replace(array_keys($map), array_values($map), $text);
+    $text = (string) preg_replace('/â\x80[\x93\x94]/u', ' - ', $text);
+    $text = (string) preg_replace('/\sâ\s/u', ' - ', $text);
+
+    if (preg_match('/Ã/u', $text) && function_exists('iconv')) {
+        $iconv = @iconv('UTF-8', 'ISO-8859-1//IGNORE', $text);
+        if (is_string($iconv) && $iconv !== '' && mb_check_encoding($iconv, 'UTF-8')) {
+            if (substr_count($iconv, 'Ã') < substr_count($text, 'Ã')) {
+                $text = $iconv;
+            }
+        }
+    }
+
+    return $text;
+}
+
+function harmony_crm_normalize_crm_task_title(string $title): string
+{
+    $title = harmony_crm_repair_utf8_mojibake(trim($title));
+    if ($title === '') {
+        return '';
+    }
+
+    $title = str_replace(["\xE2\x80\x94", "\xE2\x80\x93", '–', '—', '−'], ' - ', $title);
+    $title = (string) preg_replace('/â\x80[\x93\x94]/u', ' - ', $title);
+    $title = (string) preg_replace('/\s*â\s*/u', ' - ', $title);
+    $title = (string) preg_replace('/\s*-\s*/', ' - ', $title);
+    $title = (string) preg_replace('/\s{2,}/u', ' ', $title);
+
+    /** @var list<string> $parts */
+    $parts = array_values(array_filter(array_map('trim', explode(' - ', $title)), static fn(string $p): bool => $p !== ''));
+
+    if (count($parts) > 1) {
+        $last = $parts[count($parts) - 1];
+        if (
+            preg_match('/^[\p{L}\s\'-.]{2,32}$/u', $last)
+            && !preg_match(
+                '/\b(devis|proposition|rdv|relance|echeance|échéance|janv|fevr|mars|avr|mai|juin|juil|sept|oct|nov|dec|suite|demande|mise|codes|audit|rgpd|bon|kick|off|site|refonte|projet|visio|commercial|action|contact|avant|apres|migration|formation|facture|negociation|négociation|charte|timing|contenus|message|landing|salon|report|calendrier|questionnaire|installation|commande)\b/iu',
+                $last
+            )
+            && preg_match('/^[\p{L}\s\'-]+$/u', $last)
+            && mb_strlen($last) <= 22
+        ) {
+            array_pop($parts);
+        }
+    }
+
+    $unique = [];
+    foreach ($parts as $part) {
+        $fold_part = function_exists('harmony_crm_openai_fold_accents')
+            ? harmony_crm_openai_fold_accents(strtolower($part))
+            : strtolower($part);
+        $is_duplicate = false;
+        foreach ($unique as $existing) {
+            $fold_existing = function_exists('harmony_crm_openai_fold_accents')
+                ? harmony_crm_openai_fold_accents(strtolower($existing))
+                : strtolower($existing);
+            if (
+                $fold_part === $fold_existing
+                || str_contains($fold_existing, $fold_part)
+                || str_contains($fold_part, $fold_existing)
+            ) {
+                $is_duplicate = true;
+                break;
+            }
+        }
+        if (!$is_duplicate) {
+            $unique[] = $part;
+        }
+    }
+
+    $unique = array_slice($unique, 0, 3);
+
+    return trim(implode(' - ', $unique));
+}
+
+function harmony_crm_sanitize_mail_derived_label(string $text): string
+{
+    $text = trim($text);
+    if ($text === '') {
+        return '';
+    }
+
+    $text = harmony_crm_decode_mime_header_value($text);
+    $text = harmony_crm_repair_utf8_mojibake($text);
+
+    if (str_contains($text, '=?')) {
+        $text = (string) preg_replace('/\s*[\x{2013}\x{2014}\-]\s+.*$/u', '', $text);
+        $text = (string) preg_replace('/=\?[^?]*\?[BbQq]\?[^?]*\?=/u', '', $text);
+    }
+
+    $text = preg_replace('/\s+/u', ' ', $text) ?? $text;
+
+    return harmony_crm_normalize_crm_task_title(trim($text));
+}
+
 function harmony_crm_mbox_header_subject(array $headers): string
 {
-    return trim((string) ($headers['subject'][0] ?? ''));
+    $subject = trim((string) ($headers['subject'][0] ?? ''));
+
+    return harmony_crm_decode_mime_header_value($subject);
 }
 
 /**
@@ -1020,6 +1200,23 @@ function harmony_crm_mbox_resolve_owner_emails(array $from_counts): array
         }
     }
 
+    // Export .mbox / Takeout : l’expéditeur le plus fréquent est souvent « nous », même si ce n’est pas l’email du compte WP.
+    $top_email = '';
+    $top_count = 0;
+    foreach ($from_counts as $email => $count) {
+        $email = harmony_crm_normalize_import_email((string) $email);
+        if ($email === '' || harmony_crm_mbox_should_skip_import_email($email)) {
+            continue;
+        }
+        if ($count > $top_count) {
+            $top_count = $count;
+            $top_email = $email;
+        }
+    }
+    if ($top_email !== '' && $top_count >= 5 && !in_array($top_email, $owners, true)) {
+        $owners[] = $top_email;
+    }
+
     return array_values(array_unique($owners));
 }
 
@@ -1188,7 +1385,7 @@ function harmony_crm_mbox_format_thread_for_contact(
     }
 
     return [
-        'subject'                  => (string) ($thread['subject'] ?? ''),
+        'subject'                  => harmony_crm_decode_mime_header_value((string) ($thread['subject'] ?? '')),
         'message_count'            => count($formatted_messages),
         'last_date'                => $last_ts > 0 ? gmdate('c', $last_ts) : '',
         'last_date_display'        => $last_ts > 0 ? date_i18n('d/m/Y H:i', $last_ts) : '',

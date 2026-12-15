@@ -41,6 +41,10 @@ export default function organizationsBoard(board) {
     const mailExchangesList = detailModal?.querySelector('[data-organization-mail-exchanges-list]');
     const mailExchangesEmpty = detailModal?.querySelector('[data-organization-mail-exchanges-empty]');
     const mailExchangesStatus = detailModal?.querySelector('[data-organization-mail-exchanges-status]');
+    const orgFinancesStatus = detailModal?.querySelector('[data-organization-finances-status]');
+    const orgFinancesLists = detailModal?.querySelector('[data-organization-finances-lists]');
+    const orgFinancesEmpty = detailModal?.querySelector('[data-organization-finances-empty]');
+    const canViewFinances = Boolean(ParamsData?.can_view_finances);
 
     const fieldNames = ['name', 'sector', 'city', 'email', 'phone', 'website', 'notes'];
     const emptyFilteredLabel = board.dataset.emptyLabel || 'Aucune organisation avec échange bilatéral trouvée.';
@@ -58,6 +62,8 @@ export default function organizationsBoard(board) {
     let contactsLoadedForId = '';
     let contactsLoadToken = 0;
     let mailExchangesLoadedForId = '';
+    let orgFinancesLoadToken = 0;
+    let orgFinancesLoadedForId = '';
     let mailExchangesLoadToken = 0;
     let activeTab = 'overview';
 
@@ -517,6 +523,80 @@ export default function organizationsBoard(board) {
         }
     };
 
+    const resetOrgFinancesPanel = () => {
+        orgFinancesLoadedForId = '';
+        if (orgFinancesLists instanceof HTMLElement) {
+            orgFinancesLists.hidden = true;
+            orgFinancesLists.innerHTML = '';
+        }
+        if (orgFinancesEmpty instanceof HTMLElement) {
+            orgFinancesEmpty.hidden = true;
+        }
+        if (orgFinancesStatus instanceof HTMLElement) {
+            orgFinancesStatus.hidden = true;
+            orgFinancesStatus.textContent = '';
+        }
+    };
+
+    const renderOrgFinancesLists = (quotes, invoices) => {
+        if (!(orgFinancesLists instanceof HTMLElement)) {
+            return;
+        }
+        const section = (title, rows, formatter) => {
+            if (!rows.length) {
+                return '';
+            }
+            return `<section class="finances-embed__section"><h4 class="finances-embed__section-title">${title}</h4><ul class="finances-embed__list">${rows.map(formatter).join('')}</ul></section>`;
+        };
+        orgFinancesLists.innerHTML = section('Devis', quotes || [], (d) => `<li><strong>${d.reference}</strong> · ${d.sent_date || '—'} · ${d.amount_ht_label || ''}</li>`)
+            + section('Factures', invoices || [], (d) => `<li><strong>${d.reference}</strong> · ${d.issue_date || '—'} · ${d.amount_ttc_label || ''} · ${d.balance_label || ''}</li>`);
+        const hasDocs = orgFinancesLists.innerHTML !== '';
+        orgFinancesLists.hidden = !hasDocs;
+        if (orgFinancesEmpty instanceof HTMLElement) {
+            orgFinancesEmpty.hidden = hasDocs;
+        }
+    };
+
+    const loadOrganizationFinances = async (organizationId) => {
+        if (!canViewFinances) {
+            return;
+        }
+        const id = String(organizationId || '').trim();
+        if (id === '' || id === '0') {
+            resetOrgFinancesPanel();
+            if (orgFinancesEmpty instanceof HTMLElement) {
+                orgFinancesEmpty.hidden = false;
+            }
+            return;
+        }
+        if (id === orgFinancesLoadedForId && orgFinancesLists instanceof HTMLElement && orgFinancesLists.innerHTML !== '') {
+            return;
+        }
+        const token = ++orgFinancesLoadToken;
+        if (orgFinancesStatus instanceof HTMLElement) {
+            orgFinancesStatus.hidden = false;
+            orgFinancesStatus.textContent = 'Chargement…';
+        }
+        try {
+            const data = await crmRequest('harmony_finances_list_for_organization', { organization_id: id });
+            if (token !== orgFinancesLoadToken) {
+                return;
+            }
+            orgFinancesLoadedForId = id;
+            if (orgFinancesStatus instanceof HTMLElement) {
+                orgFinancesStatus.hidden = true;
+            }
+            renderOrgFinancesLists(data.quotes || [], data.invoices || []);
+        } catch {
+            if (token !== orgFinancesLoadToken) {
+                return;
+            }
+            if (orgFinancesStatus instanceof HTMLElement) {
+                orgFinancesStatus.textContent = 'Impossible de charger les documents.';
+            }
+        }
+    };
+
     const resetMailExchangesPanel = () => {
         mailExchangesLoadedForId = '';
         if (mailExchangesList instanceof HTMLElement) {
@@ -757,6 +837,9 @@ export default function organizationsBoard(board) {
         if (safeId === 'exchanges') {
             loadOrganizationMailExchanges(orgId);
         }
+        if (safeId === 'finances') {
+            loadOrganizationFinances(orgId);
+        }
     };
 
     const fillForm = (org) => {
@@ -782,6 +865,7 @@ export default function organizationsBoard(board) {
         syncOverview(org);
         resetContactsPanel();
         resetMailExchangesPanel();
+        resetOrgFinancesPanel();
     };
 
     const openOrganizationDetail = async (organizationId) => {
@@ -996,4 +1080,9 @@ export default function organizationsBoard(board) {
     });
 
     updateLoadMore();
+
+    const deepLinkOrganizationId = new URLSearchParams(window.location.search).get('harmony_organization');
+    if (deepLinkOrganizationId) {
+        openOrganizationDetail(deepLinkOrganizationId);
+    }
 }

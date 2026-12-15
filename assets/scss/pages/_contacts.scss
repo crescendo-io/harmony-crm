@@ -718,7 +718,8 @@ body.crm-modal-open {
 }
 
 .crm-modal--contact.crm-drawer,
-.crm-modal--organization.crm-drawer {
+.crm-modal--organization.crm-drawer,
+.crm-modal--finances.crm-drawer {
     padding: 0;
     place-items: stretch;
 
@@ -758,7 +759,8 @@ body.crm-modal-open {
 }
 
 .crm-modal--contact.crm-modal--open .crm-drawer__panel,
-.crm-modal--organization.crm-modal--open .crm-drawer__panel {
+.crm-modal--organization.crm-modal--open .crm-drawer__panel,
+.crm-modal--finances.crm-modal--open .crm-drawer__panel {
     transform: translateX(0);
 }
 
@@ -1282,6 +1284,18 @@ body.crm-modal-open {
 
 .contacts-mbox-import__form {
     margin: 0;
+}
+
+.contacts-mbox-import__ai-hint {
+    display: block;
+    margin-top: 0.5rem;
+    font-size: 1.25rem;
+    line-height: 1.45;
+    color: var(--color-text-secondary);
+}
+
+.contacts-mbox-import__ai-toggle {
+    font-weight: 600;
 }
 
 .contacts-mbox-import__file {

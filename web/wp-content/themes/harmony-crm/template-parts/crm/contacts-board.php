@@ -14,6 +14,9 @@ $can_manage_custom_fields = current_user_can('manage_options');
 $custom_field_types = harmony_crm_contact_custom_field_types();
 $custom_field_tabs = harmony_crm_contact_custom_field_tabs();
 $mbox_max_upload_bytes = wp_max_upload_size();
+$mbox_ai_pipeline_enabled = function_exists('harmony_crm_openai_pipeline_classification_enabled')
+    && harmony_crm_openai_pipeline_classification_enabled();
+$can_view_finances = harmony_crm_current_user_can_view('finances');
 
 $render_contact_custom_fields_group = static function (string $tab, string $modifier_class = '') : void {
     $modifier_class = trim($modifier_class);
@@ -100,6 +103,7 @@ $render_contact_custom_fields_group = static function (string $tab, string $modi
     data-lazy-sync="<?php echo $board_lazy_sync ? '1' : '0'; ?>"
     data-lazy-loading-label="<?php esc_attr_e('Chargement…', 'default'); ?>"
     data-mbox-max-upload-bytes="<?php echo esc_attr((string) $mbox_max_upload_bytes); ?>"
+    data-mbox-ai-pipeline="<?php echo $mbox_ai_pipeline_enabled ? '1' : '0'; ?>"
     role="region"
     aria-label="<?php esc_attr_e('Pipeline des contacts', 'default'); ?>"
 >
@@ -296,6 +300,11 @@ $contact_priorities = harmony_crm_get_contact_priorities();
             <button type="button" class="contact-tabs__tab" role="tab" aria-selected="false" data-contact-tab="commercial" id="contact-tab-commercial">
                 <?php esc_html_e('Commercial', 'default'); ?>
             </button>
+            <?php if ($can_view_finances) : ?>
+                <button type="button" class="contact-tabs__tab" role="tab" aria-selected="false" data-contact-tab="finances" id="contact-tab-finances">
+                    <?php esc_html_e('Devis & factures', 'default'); ?>
+                </button>
+            <?php endif; ?>
             <button type="button" class="contact-tabs__tab" role="tab" aria-selected="false" data-contact-tab="tasks" id="contact-tab-tasks">
                 <?php esc_html_e('Tâches', 'default'); ?>
             </button>
@@ -440,6 +449,20 @@ $contact_priorities = harmony_crm_get_contact_priorities();
                     </div>
                     <?php $render_contact_custom_fields_group('commercial'); ?>
                 </section>
+
+                <?php if ($can_view_finances) : ?>
+                    <section class="contact-tab-panel" role="tabpanel" aria-labelledby="contact-tab-finances" data-contact-tab-panel="finances" hidden>
+                        <div class="finances-embed" data-contact-finances-embed>
+                            <p class="finances-embed__intro"><?php esc_html_e('Devis et factures rattachés à ce contact.', 'default'); ?></p>
+                            <p class="finances-embed__status" data-contact-finances-status hidden></p>
+                            <div class="finances-embed__lists" data-contact-finances-lists hidden></div>
+                            <p class="finances-embed__empty" data-contact-finances-empty hidden><?php esc_html_e('Aucun document pour ce contact.', 'default'); ?></p>
+                            <p class="finances-embed__link-wrap">
+                                <a class="crm-modal__btn crm-modal__btn--ghost" data-contact-finances-open-board href="<?php echo esc_url(harmony_crm_get_finances_page_url()); ?>"><?php esc_html_e('Ouvrir la trésorerie', 'default'); ?></a>
+                            </p>
+                        </div>
+                    </section>
+                <?php endif; ?>
 
                 <section class="contact-tab-panel" role="tabpanel" aria-labelledby="contact-tab-tasks" data-contact-tab-panel="tasks" hidden>
                     <div class="contact-tasks">
@@ -678,8 +701,31 @@ $contact_priorities = harmony_crm_get_contact_priorities();
                     data-contact-mbox-import-file
                 >
             </p>
+            <?php if ($mbox_ai_pipeline_enabled) : ?>
+                <p class="crm-field crm-field--full">
+                    <label class="access-roles__perm-label contacts-mbox-import__ai-toggle">
+                        <input
+                            type="checkbox"
+                            name="use_ai_classification"
+                            value="1"
+                            checked
+                            data-contact-mbox-import-use-ai
+                        >
+                        <?php esc_html_e('Classer chaque contact avec ChatGPT selon les échanges e-mail', 'default'); ?>
+                    </label>
+                    <span class="contacts-mbox-import__ai-hint">
+                        <?php esc_html_e('L’IA reçoit vos colonnes du pipeline et des extraits des fils où la discussion est lancée (échange bilatéral), puis choisit la colonne la plus adaptée à l’enregistrement en base.', 'default'); ?>
+                    </span>
+                </p>
+            <?php endif; ?>
             <p class="crm-field crm-field--full">
-                <label class="crm-field__label" for="contact-mbox-import-stage"><?php esc_html_e('Colonne du pipeline', 'default'); ?></label>
+                <label class="crm-field__label" for="contact-mbox-import-stage">
+                    <?php
+                    echo $mbox_ai_pipeline_enabled
+                        ? esc_html__('Colonne par défaut (si l’IA ne répond pas)', 'default')
+                        : esc_html__('Colonne du pipeline', 'default');
+                    ?>
+                </label>
                 <select class="crm-field__input crm-field__select" id="contact-mbox-import-stage" name="stage" data-contact-mbox-import-stage>
                     <?php foreach ($stages as $stage_slug => $stage_label) : ?>
                         <option value="<?php echo esc_attr($stage_slug); ?>"><?php echo esc_html($stage_label); ?></option>

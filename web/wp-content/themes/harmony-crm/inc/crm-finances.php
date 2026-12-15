@@ -1,0 +1,1901 @@
+<?php
+
+declare(strict_types=1);
+
+const HARMONY_CRM_QUOTE_POST_TYPE = 'harmony_crm_quote';
+const HARMONY_CRM_INVOICE_POST_TYPE = 'harmony_crm_invoice';
+const HARMONY_CRM_FINANCE_HISTORY_META = '_harmony_finance_history';
+const HARMONY_CRM_FINANCE_PDF_META = '_harmony_finance_pdf';
+const HARMONY_CRM_FINANCE_PAYMENTS_META = '_harmony_finance_payments';
+const HARMONY_CRM_FINANCE_DEMO_SEED_META = '_harmony_finance_demo_seed';
+const HARMONY_CRM_FINANCE_MAX_PDF_BYTES = 15728640; // 15 Mo
+
+require_once __DIR__ . '/crm-finances-pdf-parse.php';
+
+function harmony_crm_finance_storage_dir(): string
+{
+    $upload = wp_upload_dir();
+    $dir = trailingslashit((string) ($upload['basedir'] ?? '')) . 'harmony-crm-private/finances';
+    if (!is_dir($dir)) {
+        wp_mkdir_p($dir);
+        if (!file_exists($dir . '/index.php')) {
+            file_put_contents($dir . '/index.php', "<?php\n// Silence is golden.\n");
+        }
+        $htaccess = $dir . '/.htaccess';
+        if (!file_exists($htaccess)) {
+            file_put_contents($htaccess, "Deny from all\n");
+        }
+    }
+
+    return $dir;
+}
+
+function harmony_crm_finance_assert_view_ajax(): void
+{
+    check_ajax_referer('harmony_crm_contacts', 'nonce');
+    if (!is_user_logged_in() || !harmony_crm_current_user_can_view('finances')) {
+        wp_send_json_error(['message' => __('Non autorisé.', 'default')], 403);
+    }
+}
+
+function harmony_crm_finance_assert_write_ajax(): void
+{
+    harmony_crm_finance_assert_view_ajax();
+    if (!harmony_crm_current_user_can_edit_crm()) {
+        wp_send_json_error(['message' => __('Droits en lecture seule.', 'default')], 403);
+    }
+}
+
+function harmony_crm_finance_parse_money_to_cents(string $raw): int
+{
+    $raw = trim(str_replace(["\xc2\xa0", ' ', '€', 'EUR'], '', $raw));
+    $raw = str_replace(',', '.', $raw);
+    if ($raw === '' || !is_numeric($raw)) {
+        return 0;
+    }
+
+    $parts = explode('.', $raw);
+    $whole = (int) preg_replace('/\D/', '', $parts[0]);
+    $frac = isset($parts[1]) ? substr(preg_replace('/\D/', '', $parts[1]) . '00', 0, 2) : '00';
+
+    return ($whole * 100) + (int) $frac;
+}
+
+function harmony_crm_finance_format_cents(int $cents, bool $with_currency = true): string
+{
+    $negative = $cents < 0;
+    $cents = abs($cents);
+    $euros = intdiv($cents, 100);
+    $rem = $cents % 100;
+    $formatted = number_format($euros, 0, ',', ' ') . ',' . str_pad((string) $rem, 2, '0', STR_PAD_LEFT);
+    if ($negative) {
+        $formatted = '-' . $formatted;
+    }
+
+    return $with_currency ? $formatted . ' €' : $formatted;
+}
+
+function harmony_crm_finance_normalize_date(string $raw): string
+{
+    $raw = trim($raw);
+    if ($raw === '') {
+        return '';
+    }
+    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $raw)) {
+        return $raw;
+    }
+    $ts = strtotime($raw);
+
+    return $ts ? gmdate('Y-m-d', $ts) : '';
+}
+
+function harmony_crm_finance_quote_statuses(): array
+{
+    return [
+        'draft'    => __('Brouillon', 'default'),
+        'sent'     => __('Envoyé', 'default'),
+        'accepted' => __('Accepté', 'default'),
+        'refused'  => __('Refusé', 'default'),
+        'expired'  => __('Expiré', 'default'),
+    ];
+}
+
+function harmony_crm_finance_append_history(int $post_id, string $action, array $context = []): void
+{
+    $history = get_post_meta($post_id, HARMONY_CRM_FINANCE_HISTORY_META, true);
+    if (!is_array($history)) {
+        $history = [];
+    }
+    $history[] = [
+        'at'      => gmdate('c'),
+        'user_id' => get_current_user_id(),
+        'action'  => $action,
+        'context' => $context,
+    ];
+    update_post_meta($post_id, HARMONY_CRM_FINANCE_HISTORY_META, array_slice($history, -80));
+}
+
+function harmony_crm_finance_validate_contact_org(int $contact_id, int $organization_id): bool
+{
+    if ($contact_id <= 0 && $organization_id <= 0) {
+        return true;
+    }
+    if ($contact_id > 0) {
+        if (get_post_type($contact_id) !== HARMONY_CRM_CONTACT_POST_TYPE) {
+            return false;
+        }
+        if (!harmony_crm_contact_visible_for_data_scope((string) $contact_id)) {
+            return false;
+        }
+    }
+    if ($organization_id > 0 && get_post_type($organization_id) !== HARMONY_CRM_ORGANIZATION_POST_TYPE) {
+        return false;
+    }
+    if ($contact_id > 0 && $organization_id > 0) {
+        $linked = (int) get_post_meta($contact_id, '_harmony_organization_id', true);
+        $company = trim((string) get_post_meta($contact_id, '_harmony_company', true));
+        $org_name = get_the_title($organization_id);
+        if ($linked > 0 && $linked !== $organization_id && $company !== '' && strcasecmp($company, $org_name) !== 0) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+function harmony_crm_finance_document_visible(int $post_id): bool
+{
+    if ($post_id <= 0) {
+        return false;
+    }
+    $type = get_post_type($post_id);
+    if (!in_array($type, [HARMONY_CRM_QUOTE_POST_TYPE, HARMONY_CRM_INVOICE_POST_TYPE], true)) {
+        return false;
+    }
+    $contact_id = (int) get_post_meta($post_id, '_harmony_contact_id', true);
+    if ($contact_id > 0) {
+        return harmony_crm_contact_visible_for_data_scope((string) $contact_id);
+    }
+
+    return true;
+}
+
+function harmony_crm_finance_invoice_payments(int $invoice_id): array
+{
+    $raw = get_post_meta($invoice_id, HARMONY_CRM_FINANCE_PAYMENTS_META, true);
+    if (!is_array($raw)) {
+        return [];
+    }
+    $out = [];
+    foreach ($raw as $row) {
+        if (!is_array($row)) {
+            continue;
+        }
+        $out[] = [
+            'id'            => (string) ($row['id'] ?? ''),
+            'received_date' => (string) ($row['received_date'] ?? ''),
+            'amount_cents'  => (int) ($row['amount_cents'] ?? 0),
+            'method'        => (string) ($row['method'] ?? ''),
+            'reference'     => (string) ($row['reference'] ?? ''),
+            'created_at'    => (string) ($row['created_at'] ?? ''),
+        ];
+    }
+
+    return $out;
+}
+
+function harmony_crm_finance_invoice_paid_cents(int $invoice_id): int
+{
+    $sum = 0;
+    foreach (harmony_crm_finance_invoice_payments($invoice_id) as $payment) {
+        $sum += (int) ($payment['amount_cents'] ?? 0);
+    }
+
+    return max(0, $sum);
+}
+
+function harmony_crm_finance_invoice_balance_cents(int $invoice_id): int
+{
+    $ttc = (int) get_post_meta($invoice_id, '_harmony_amount_ttc_cents', true);
+    $paid = harmony_crm_finance_invoice_paid_cents($invoice_id);
+
+    return max(0, $ttc - $paid);
+}
+
+function harmony_crm_finance_invoice_payment_state_label(string $state): string
+{
+    $labels = [
+        'paid'    => __('Payée', 'default'),
+        'partial' => __('Partiellement payée', 'default'),
+        'unpaid'  => __('À payer', 'default'),
+    ];
+
+    return $labels[$state] ?? $labels['unpaid'];
+}
+
+function harmony_crm_finance_invoice_payment_state(int $invoice_id): string
+{
+    $ttc = (int) get_post_meta($invoice_id, '_harmony_amount_ttc_cents', true);
+    $paid = harmony_crm_finance_invoice_paid_cents($invoice_id);
+    if ($ttc <= 0 && $paid <= 0) {
+        return 'unpaid';
+    }
+    if ($paid <= 0) {
+        return 'unpaid';
+    }
+    if ($paid >= $ttc) {
+        return 'paid';
+    }
+
+    return 'partial';
+}
+
+function harmony_crm_finance_invoice_overdue(int $invoice_id): bool
+{
+    if (harmony_crm_finance_invoice_balance_cents($invoice_id) <= 0) {
+        return false;
+    }
+    $due = (string) get_post_meta($invoice_id, '_harmony_due_date', true);
+    if ($due === '' || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $due)) {
+        return false;
+    }
+
+    return $due < gmdate('Y-m-d');
+}
+
+function harmony_crm_finance_quote_is_sent(array $doc): bool
+{
+    $status = (string) ($doc['status'] ?? '');
+    if ($status === 'draft') {
+        return false;
+    }
+
+    return (string) ($doc['sent_date'] ?? '') !== '';
+}
+
+function harmony_crm_finance_map_quote(WP_Post $post): array
+{
+    $status = sanitize_key((string) get_post_meta($post->ID, '_harmony_quote_status', true));
+    if ($status === '') {
+        $status = 'draft';
+    }
+
+    return [
+        'id'                 => $post->ID,
+        'type'               => 'quote',
+        'reference'          => (string) get_post_meta($post->ID, '_harmony_reference', true),
+        'title'              => (string) get_post_meta($post->ID, '_harmony_title', true),
+        'amount_ht_cents'    => (int) get_post_meta($post->ID, '_harmony_amount_ht_cents', true),
+        'amount_ttc_cents'   => (int) get_post_meta($post->ID, '_harmony_amount_ttc_cents', true),
+        'issue_date'         => (string) get_post_meta($post->ID, '_harmony_issue_date', true),
+        'created_date'       => (string) get_post_meta($post->ID, '_harmony_created_date', true),
+        'sent_date'          => (string) get_post_meta($post->ID, '_harmony_sent_date', true),
+        'valid_until'        => (string) get_post_meta($post->ID, '_harmony_valid_until', true),
+        'status'             => $status,
+        'contact_id'         => (int) get_post_meta($post->ID, '_harmony_contact_id', true),
+        'organization_id'    => (int) get_post_meta($post->ID, '_harmony_organization_id', true),
+        'dossier'            => (string) get_post_meta($post->ID, '_harmony_dossier', true),
+        'notes'              => (string) get_post_meta($post->ID, '_harmony_notes', true),
+        'quote_id'           => 0,
+        'due_date'           => '',
+        'has_pdf'            => (string) get_post_meta($post->ID, HARMONY_CRM_FINANCE_PDF_META, true) !== '',
+        'contact_name'       => harmony_crm_finance_contact_label((int) get_post_meta($post->ID, '_harmony_contact_id', true)),
+        'organization_name'  => harmony_crm_finance_organization_label((int) get_post_meta($post->ID, '_harmony_organization_id', true)),
+        'is_sent'            => false,
+    ];
+}
+
+function harmony_crm_finance_map_invoice(WP_Post $post): array
+{
+    $state = harmony_crm_finance_invoice_payment_state($post->ID);
+
+    return [
+        'id'                 => $post->ID,
+        'type'               => 'invoice',
+        'reference'          => (string) get_post_meta($post->ID, '_harmony_reference', true),
+        'title'              => (string) get_post_meta($post->ID, '_harmony_title', true),
+        'amount_ht_cents'    => (int) get_post_meta($post->ID, '_harmony_amount_ht_cents', true),
+        'amount_ttc_cents'   => (int) get_post_meta($post->ID, '_harmony_amount_ttc_cents', true),
+        'issue_date'         => (string) get_post_meta($post->ID, '_harmony_issue_date', true),
+        'due_date'           => (string) get_post_meta($post->ID, '_harmony_due_date', true),
+        'contact_id'         => (int) get_post_meta($post->ID, '_harmony_contact_id', true),
+        'organization_id'    => (int) get_post_meta($post->ID, '_harmony_organization_id', true),
+        'dossier'            => (string) get_post_meta($post->ID, '_harmony_dossier', true),
+        'notes'              => (string) get_post_meta($post->ID, '_harmony_notes', true),
+        'quote_id'           => (int) get_post_meta($post->ID, '_harmony_quote_id', true),
+        'status'             => $state,
+        'payment_state'      => $state,
+        'paid_cents'         => harmony_crm_finance_invoice_paid_cents($post->ID),
+        'balance_cents'      => harmony_crm_finance_invoice_balance_cents($post->ID),
+        'overdue'            => harmony_crm_finance_invoice_overdue($post->ID),
+        'has_pdf'            => (string) get_post_meta($post->ID, HARMONY_CRM_FINANCE_PDF_META, true) !== '',
+        'contact_name'       => harmony_crm_finance_contact_label((int) get_post_meta($post->ID, '_harmony_contact_id', true)),
+        'organization_name'  => harmony_crm_finance_organization_label((int) get_post_meta($post->ID, '_harmony_organization_id', true)),
+        'created_date'       => '',
+        'sent_date'          => '',
+        'valid_until'        => '',
+        'is_sent'            => false,
+    ];
+}
+
+function harmony_crm_finance_contact_label(int $contact_id): string
+{
+    if ($contact_id <= 0) {
+        return '';
+    }
+    $title = get_the_title($contact_id);
+
+    return is_string($title) ? $title : '';
+}
+
+function harmony_crm_finance_organization_label(int $organization_id): string
+{
+    if ($organization_id <= 0) {
+        return '';
+    }
+    $title = get_the_title($organization_id);
+
+    return is_string($title) ? $title : '';
+}
+
+function harmony_crm_finance_format_document_for_api(array $doc): array
+{
+    if (($doc['type'] ?? '') === 'quote') {
+        $doc['is_sent'] = harmony_crm_finance_quote_is_sent($doc);
+        $doc['amount_ht_label'] = harmony_crm_finance_format_cents((int) $doc['amount_ht_cents']);
+        $doc['amount_ttc_label'] = harmony_crm_finance_format_cents((int) $doc['amount_ttc_cents']);
+    } else {
+        $doc['amount_ht_label'] = harmony_crm_finance_format_cents((int) $doc['amount_ht_cents']);
+        $doc['amount_ttc_label'] = harmony_crm_finance_format_cents((int) $doc['amount_ttc_cents']);
+        $doc['paid_label'] = harmony_crm_finance_format_cents((int) ($doc['paid_cents'] ?? 0));
+        $doc['balance_label'] = harmony_crm_finance_format_cents((int) ($doc['balance_cents'] ?? 0));
+        $doc['payment_state_label'] = harmony_crm_finance_invoice_payment_state_label((string) ($doc['payment_state'] ?? 'unpaid'));
+    }
+
+    return $doc;
+}
+
+function harmony_crm_finance_get_document(int $post_id): ?array
+{
+    $post = get_post($post_id);
+    if (!$post instanceof WP_Post) {
+        return null;
+    }
+    if ($post->post_type === HARMONY_CRM_QUOTE_POST_TYPE) {
+        $doc = harmony_crm_finance_map_quote($post);
+    } elseif ($post->post_type === HARMONY_CRM_INVOICE_POST_TYPE) {
+        $doc = harmony_crm_finance_map_invoice($post);
+    } else {
+        return null;
+    }
+    if (!harmony_crm_finance_document_visible($post_id)) {
+        return null;
+    }
+
+    return harmony_crm_finance_format_document_for_api($doc);
+}
+
+function harmony_crm_finance_duplicate_warnings(string $type, string $reference, int $exclude_id = 0): array
+{
+    $warnings = [];
+    $reference = trim($reference);
+    if ($reference === '') {
+        return $warnings;
+    }
+    $post_type = $type === 'invoice' ? HARMONY_CRM_INVOICE_POST_TYPE : HARMONY_CRM_QUOTE_POST_TYPE;
+    $existing = get_posts([
+        'post_type'      => $post_type,
+        'post_status'    => 'publish',
+        'posts_per_page' => 5,
+        'meta_key'       => '_harmony_reference',
+        'meta_value'     => $reference,
+        'fields'         => 'ids',
+    ]);
+    foreach ($existing as $id) {
+        $id = (int) $id;
+        if ($id === $exclude_id) {
+            continue;
+        }
+        if ($type === 'invoice') {
+            $warnings[] = __('Une facture avec cette référence existe déjà.', 'default');
+        } else {
+            $warnings[] = __('Un devis avec cette référence existe déjà.', 'default');
+        }
+        break;
+    }
+
+    return $warnings;
+}
+
+function harmony_crm_finance_save_quote_from_request(): void
+{
+    harmony_crm_finance_assert_write_ajax();
+
+    $id = isset($_POST['id']) ? (int) $_POST['id'] : 0;
+    $reference = isset($_POST['reference']) ? sanitize_text_field(wp_unslash((string) $_POST['reference'])) : '';
+    $title = isset($_POST['title']) ? sanitize_text_field(wp_unslash((string) $_POST['title'])) : '';
+    $amount_ht_cents = harmony_crm_finance_parse_money_to_cents((string) ($_POST['amount_ht'] ?? $_POST['amount_ht_cents'] ?? ''));
+    if (isset($_POST['amount_ht_cents'])) {
+        $amount_ht_cents = (int) $_POST['amount_ht_cents'];
+    }
+    $amount_ttc_cents = harmony_crm_finance_parse_money_to_cents((string) ($_POST['amount_ttc'] ?? ''));
+    if (isset($_POST['amount_ttc_cents'])) {
+        $amount_ttc_cents = (int) $_POST['amount_ttc_cents'];
+    }
+    $issue_date = harmony_crm_finance_normalize_date((string) ($_POST['issue_date'] ?? ''));
+    $created_date = harmony_crm_finance_normalize_date((string) ($_POST['created_date'] ?? ''));
+    $sent_date = harmony_crm_finance_normalize_date((string) ($_POST['sent_date'] ?? ''));
+    $valid_until = harmony_crm_finance_normalize_date((string) ($_POST['valid_until'] ?? ''));
+    $status = sanitize_key((string) ($_POST['status'] ?? 'draft'));
+    if (!isset(harmony_crm_finance_quote_statuses()[$status])) {
+        $status = 'draft';
+    }
+    $contact_id = isset($_POST['contact_id']) ? (int) $_POST['contact_id'] : 0;
+    $organization_id = isset($_POST['organization_id']) ? (int) $_POST['organization_id'] : 0;
+    $dossier = isset($_POST['dossier']) ? sanitize_text_field(wp_unslash((string) $_POST['dossier'])) : '';
+    $notes = isset($_POST['notes']) ? sanitize_textarea_field(wp_unslash((string) $_POST['notes'])) : '';
+
+    if ($reference === '') {
+        wp_send_json_error(['message' => __('La référence est obligatoire.', 'default')], 400);
+    }
+    if (!harmony_crm_finance_validate_contact_org($contact_id, $organization_id)) {
+        wp_send_json_error(['message' => __('Contact ou organisation invalide.', 'default')], 400);
+    }
+
+    if ($id > 0) {
+        if (get_post_type($id) !== HARMONY_CRM_QUOTE_POST_TYPE || !harmony_crm_finance_document_visible($id)) {
+            wp_send_json_error(['message' => __('Devis introuvable.', 'default')], 404);
+        }
+        $prev_sent = (string) get_post_meta($id, '_harmony_sent_date', true);
+        if ($prev_sent !== '' && $status !== 'draft') {
+            $sent_date = $prev_sent;
+        }
+        if ($status !== 'draft' && $sent_date === '') {
+            $sent_date = gmdate('Y-m-d');
+        }
+        wp_update_post(['ID' => $id, 'post_title' => $reference]);
+        harmony_crm_finance_append_history($id, 'quote_updated');
+    } else {
+        $id = (int) wp_insert_post([
+            'post_type'   => HARMONY_CRM_QUOTE_POST_TYPE,
+            'post_status' => 'publish',
+            'post_title'  => $reference,
+        ], true);
+        if (is_wp_error($id) || $id <= 0) {
+            wp_send_json_error(['message' => __('Création impossible.', 'default')], 500);
+        }
+        if ($created_date === '') {
+            $created_date = gmdate('Y-m-d');
+        }
+        if ($status !== 'draft' && $sent_date === '') {
+            $sent_date = gmdate('Y-m-d');
+        }
+        harmony_crm_finance_append_history($id, 'quote_created');
+    }
+
+    update_post_meta($id, '_harmony_reference', $reference);
+    update_post_meta($id, '_harmony_title', $title);
+    update_post_meta($id, '_harmony_amount_ht_cents', max(0, $amount_ht_cents));
+    update_post_meta($id, '_harmony_amount_ttc_cents', max(0, $amount_ttc_cents));
+    update_post_meta($id, '_harmony_issue_date', $issue_date);
+    update_post_meta($id, '_harmony_created_date', $created_date);
+    update_post_meta($id, '_harmony_sent_date', $status === 'draft' ? '' : $sent_date);
+    update_post_meta($id, '_harmony_valid_until', $valid_until);
+    update_post_meta($id, '_harmony_quote_status', $status);
+    update_post_meta($id, '_harmony_contact_id', $contact_id);
+    update_post_meta($id, '_harmony_organization_id', $organization_id);
+    update_post_meta($id, '_harmony_dossier', $dossier);
+    update_post_meta($id, '_harmony_notes', $notes);
+
+    $doc = harmony_crm_finance_get_document($id);
+    $warnings = harmony_crm_finance_duplicate_warnings('quote', $reference, $id);
+    wp_send_json_success(['document' => $doc, 'warnings' => $warnings]);
+}
+
+function harmony_crm_finance_save_invoice_from_request(): void
+{
+    harmony_crm_finance_assert_write_ajax();
+
+    $id = isset($_POST['id']) ? (int) $_POST['id'] : 0;
+    $reference = isset($_POST['reference']) ? sanitize_text_field(wp_unslash((string) $_POST['reference'])) : '';
+    $title = isset($_POST['title']) ? sanitize_text_field(wp_unslash((string) $_POST['title'])) : '';
+    $amount_ht_cents = isset($_POST['amount_ht_cents']) ? (int) $_POST['amount_ht_cents'] : harmony_crm_finance_parse_money_to_cents((string) ($_POST['amount_ht'] ?? ''));
+    $amount_ttc_cents = isset($_POST['amount_ttc_cents']) ? (int) $_POST['amount_ttc_cents'] : harmony_crm_finance_parse_money_to_cents((string) ($_POST['amount_ttc'] ?? ''));
+    $issue_date = harmony_crm_finance_normalize_date((string) ($_POST['issue_date'] ?? ''));
+    $due_date = harmony_crm_finance_normalize_date((string) ($_POST['due_date'] ?? ''));
+    $contact_id = isset($_POST['contact_id']) ? (int) $_POST['contact_id'] : 0;
+    $organization_id = isset($_POST['organization_id']) ? (int) $_POST['organization_id'] : 0;
+    $quote_id = isset($_POST['quote_id']) ? (int) $_POST['quote_id'] : 0;
+    $dossier = isset($_POST['dossier']) ? sanitize_text_field(wp_unslash((string) $_POST['dossier'])) : '';
+    $notes = isset($_POST['notes']) ? sanitize_textarea_field(wp_unslash((string) $_POST['notes'])) : '';
+
+    if ($reference === '') {
+        wp_send_json_error(['message' => __('La référence est obligatoire.', 'default')], 400);
+    }
+    if (!harmony_crm_finance_validate_contact_org($contact_id, $organization_id)) {
+        wp_send_json_error(['message' => __('Contact ou organisation invalide.', 'default')], 400);
+    }
+    if ($quote_id > 0 && (get_post_type($quote_id) !== HARMONY_CRM_QUOTE_POST_TYPE || !harmony_crm_finance_document_visible($quote_id))) {
+        wp_send_json_error(['message' => __('Devis lié invalide.', 'default')], 400);
+    }
+
+    if ($id > 0) {
+        if (get_post_type($id) !== HARMONY_CRM_INVOICE_POST_TYPE || !harmony_crm_finance_document_visible($id)) {
+            wp_send_json_error(['message' => __('Facture introuvable.', 'default')], 404);
+        }
+        wp_update_post(['ID' => $id, 'post_title' => $reference]);
+        harmony_crm_finance_append_history($id, 'invoice_updated');
+    } else {
+        $id = (int) wp_insert_post([
+            'post_type'   => HARMONY_CRM_INVOICE_POST_TYPE,
+            'post_status' => 'publish',
+            'post_title'  => $reference,
+        ], true);
+        if (is_wp_error($id) || $id <= 0) {
+            wp_send_json_error(['message' => __('Création impossible.', 'default')], 500);
+        }
+        harmony_crm_finance_append_history($id, 'invoice_created');
+    }
+
+    update_post_meta($id, '_harmony_reference', $reference);
+    update_post_meta($id, '_harmony_title', $title);
+    update_post_meta($id, '_harmony_amount_ht_cents', max(0, $amount_ht_cents));
+    update_post_meta($id, '_harmony_amount_ttc_cents', max(0, $amount_ttc_cents));
+    update_post_meta($id, '_harmony_issue_date', $issue_date);
+    update_post_meta($id, '_harmony_due_date', $due_date);
+    update_post_meta($id, '_harmony_contact_id', $contact_id);
+    update_post_meta($id, '_harmony_organization_id', $organization_id);
+    update_post_meta($id, '_harmony_quote_id', $quote_id);
+    update_post_meta($id, '_harmony_dossier', $dossier);
+    update_post_meta($id, '_harmony_notes', $notes);
+
+    $warnings = harmony_crm_finance_duplicate_warnings('invoice', $reference, $id);
+    wp_send_json_success(['document' => harmony_crm_finance_get_document($id), 'warnings' => $warnings]);
+}
+
+function harmony_crm_finance_store_pdf(int $post_id, array $file): array
+{
+    if (!harmony_crm_finance_document_visible($post_id)) {
+        return ['error' => __('Document introuvable.', 'default')];
+    }
+    $name = sanitize_file_name((string) ($file['name'] ?? 'document.pdf'));
+    $validated = harmony_crm_finance_validate_uploaded_pdf($file);
+    if (isset($validated['error'])) {
+        return ['error' => (string) $validated['error']];
+    }
+    $tmp = (string) $validated['path'];
+
+    $dir = trailingslashit(harmony_crm_finance_storage_dir()) . $post_id;
+    wp_mkdir_p($dir);
+    $target = $dir . '/' . $name;
+    $previous = (string) get_post_meta($post_id, HARMONY_CRM_FINANCE_PDF_META, true);
+    if ($previous !== '' && is_readable($previous)) {
+        harmony_crm_finance_append_history($post_id, 'pdf_replaced', ['previous' => basename($previous), 'new' => $name]);
+    } else {
+        harmony_crm_finance_append_history($post_id, 'pdf_uploaded', ['file' => $name]);
+    }
+    if (!move_uploaded_file($tmp, $target)) {
+        return ['error' => __('Enregistrement du fichier impossible.', 'default')];
+    }
+    update_post_meta($post_id, HARMONY_CRM_FINANCE_PDF_META, $target);
+    update_post_meta($post_id, '_harmony_pdf_filename', $name);
+    $sha = hash_file('sha256', $target) ?: '';
+    if ($sha !== '') {
+        update_post_meta($post_id, '_harmony_pdf_sha256', $sha);
+    }
+
+    return ['ok' => true, 'filename' => $name, 'warnings' => harmony_crm_finance_pdf_duplicate_warnings($sha, $post_id)];
+}
+
+function harmony_crm_finance_pdf_duplicate_warnings(string $sha256, int $exclude_id): array
+{
+    if ($sha256 === '') {
+        return [];
+    }
+    $ids = get_posts([
+        'post_type'              => [HARMONY_CRM_QUOTE_POST_TYPE, HARMONY_CRM_INVOICE_POST_TYPE],
+        'post_status'            => 'publish',
+        'posts_per_page'         => 3,
+        'fields'                 => 'ids',
+        'no_found_rows'          => true,
+        'update_post_meta_cache' => false,
+        'meta_query'             => [
+            [
+                'key'   => '_harmony_pdf_sha256',
+                'value' => $sha256,
+            ],
+        ],
+    ]);
+    foreach ($ids as $id) {
+        if ((int) $id !== $exclude_id) {
+            return [__('Un autre document utilise déjà ce fichier PDF.', 'default')];
+        }
+    }
+
+    return [];
+}
+
+function harmony_crm_finance_parse_period_from_request(): array
+{
+    $preset = sanitize_key((string) ($_POST['period_preset'] ?? $_GET['period_preset'] ?? 'this_year'));
+    $from = harmony_crm_finance_normalize_date((string) ($_POST['period_from'] ?? $_GET['period_from'] ?? ''));
+    $to = harmony_crm_finance_normalize_date((string) ($_POST['period_to'] ?? $_GET['period_to'] ?? ''));
+    $compare = !empty($_POST['compare_prev']) || !empty($_GET['compare_prev']);
+    $year = (int) gmdate('Y');
+    $month = isset($_POST['month']) ? sanitize_key((string) $_POST['month']) : '';
+
+    if ($preset === 'prev_year') {
+        $from = ($year - 1) . '-01-01';
+        $to = ($year - 1) . '-12-31';
+    } elseif ($preset === 'all') {
+        $from = '';
+        $to = '';
+    } elseif ($preset === 'custom' && $from !== '' && $to !== '') {
+        // keep
+    } else {
+        $from = $year . '-01-01';
+        $to = $year . '-12-31';
+    }
+
+    return [
+        'preset'  => $preset,
+        'from'    => $from,
+        'to'      => $to,
+        'compare' => $compare,
+        'month'   => $month,
+    ];
+}
+
+function harmony_crm_finance_shift_date_year(string $date, int $years): string
+{
+    if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $date, $matches)) {
+        return $date;
+    }
+
+    return ((int) $matches[1] + $years) . '-' . $matches[2] . '-' . $matches[3];
+}
+
+/**
+ * @param array{preset: string, from: string, to: string, compare: bool, month: string} $period
+ * @return array{preset: string, from: string, to: string, compare: bool, month: string}
+ */
+function harmony_crm_finance_period_previous_year(array $period): array
+{
+    $from = (string) ($period['from'] ?? '');
+    $to = (string) ($period['to'] ?? '');
+    $month = (string) ($period['month'] ?? '');
+    if ($from !== '') {
+        $from = harmony_crm_finance_shift_date_year($from, -1);
+    }
+    if ($to !== '') {
+        $to = harmony_crm_finance_shift_date_year($to, -1);
+    }
+    if ($month !== '' && preg_match('/^(\d{4})-(\d{2})$/', $month, $m)) {
+        $month = ((int) $m[1] - 1) . '-' . $m[2];
+    }
+
+    return [
+        'preset'  => 'custom',
+        'from'    => $from,
+        'to'      => $to,
+        'compare' => false,
+        'month'   => $month,
+    ];
+}
+
+function harmony_crm_finance_date_in_period(string $date, string $from, string $to): bool
+{
+    if ($date === '') {
+        return false;
+    }
+    if ($from !== '' && $date < $from) {
+        return false;
+    }
+    if ($to !== '' && $date > $to) {
+        return false;
+    }
+
+    return true;
+}
+
+function harmony_crm_finance_month_key(string $date): string
+{
+    return substr($date, 0, 7);
+}
+
+function harmony_crm_finance_month_label_fr(string $month_key): string
+{
+    if (!preg_match('/^(\d{4})-(\d{2})$/', $month_key, $matches)) {
+        return $month_key;
+    }
+    $names = [
+        1  => __('janvier', 'default'),
+        2  => __('février', 'default'),
+        3  => __('mars', 'default'),
+        4  => __('avril', 'default'),
+        5  => __('mai', 'default'),
+        6  => __('juin', 'default'),
+        7  => __('juillet', 'default'),
+        8  => __('août', 'default'),
+        9  => __('septembre', 'default'),
+        10 => __('octobre', 'default'),
+        11 => __('novembre', 'default'),
+        12 => __('décembre', 'default'),
+    ];
+    $month = (int) $matches[2];
+    $label = $names[$month] ?? $matches[2];
+
+    return $label . ' ' . $matches[1];
+}
+
+function harmony_crm_finance_invoice_has_payment_in_month(int $invoice_id, string $month_key, string $from, string $to): bool
+{
+    foreach (harmony_crm_finance_invoice_payments($invoice_id) as $payment) {
+        $received = (string) ($payment['received_date'] ?? '');
+        if ($received === '') {
+            continue;
+        }
+        if (harmony_crm_finance_month_key($received) !== $month_key) {
+            continue;
+        }
+        if (($from !== '' || $to !== '') && !harmony_crm_finance_date_in_period($received, $from, $to)) {
+            continue;
+        }
+
+        return true;
+    }
+
+    return false;
+}
+
+function harmony_crm_finance_load_all_quotes(): array
+{
+    $posts = get_posts([
+        'post_type'              => HARMONY_CRM_QUOTE_POST_TYPE,
+        'post_status'            => 'publish',
+        'posts_per_page'         => -1,
+        'orderby'                => 'date',
+        'order'                  => 'DESC',
+        'no_found_rows'          => true,
+        'update_post_meta_cache' => true,
+    ]);
+    $docs = [];
+    foreach ($posts as $post) {
+        if (!$post instanceof WP_Post) {
+            continue;
+        }
+        if (!harmony_crm_finance_document_visible($post->ID)) {
+            continue;
+        }
+        $docs[] = harmony_crm_finance_format_document_for_api(harmony_crm_finance_map_quote($post));
+    }
+
+    return $docs;
+}
+
+function harmony_crm_finance_load_all_invoices(): array
+{
+    $posts = get_posts([
+        'post_type'              => HARMONY_CRM_INVOICE_POST_TYPE,
+        'post_status'            => 'publish',
+        'posts_per_page'         => -1,
+        'orderby'                => 'date',
+        'order'                  => 'DESC',
+        'no_found_rows'          => true,
+        'update_post_meta_cache' => true,
+    ]);
+    $docs = [];
+    foreach ($posts as $post) {
+        if (!$post instanceof WP_Post) {
+            continue;
+        }
+        if (!harmony_crm_finance_document_visible($post->ID)) {
+            continue;
+        }
+        $docs[] = harmony_crm_finance_format_document_for_api(harmony_crm_finance_map_invoice($post));
+    }
+
+    return $docs;
+}
+
+function harmony_crm_finance_build_dashboard(array $period): array
+{
+    $quotes = harmony_crm_finance_load_all_quotes();
+    $invoices = harmony_crm_finance_load_all_invoices();
+    $from = (string) $period['from'];
+    $to = (string) $period['to'];
+    $month_filter = (string) $period['month'];
+
+    $quotes_sent_count = 0;
+    $quotes_sent_ht = 0;
+    $invoiced_ht = 0;
+    $series_quotes = [];
+    $series_invoices = [];
+    $series_payments = [];
+
+    foreach ($quotes as $q) {
+        if (!harmony_crm_finance_quote_is_sent($q)) {
+            continue;
+        }
+        $sent = (string) $q['sent_date'];
+        if (!harmony_crm_finance_date_in_period($sent, $from, $to)) {
+            continue;
+        }
+        if ($month_filter !== '' && harmony_crm_finance_month_key($sent) !== $month_filter) {
+            continue;
+        }
+        $quotes_sent_count++;
+        $quotes_sent_ht += (int) $q['amount_ht_cents'];
+        $mk = harmony_crm_finance_month_key($sent);
+        $series_quotes[$mk] = ($series_quotes[$mk] ?? 0) + (int) $q['amount_ht_cents'];
+    }
+
+    foreach ($invoices as $inv) {
+        $issue = (string) $inv['issue_date'];
+        if (harmony_crm_finance_date_in_period($issue, $from, $to)) {
+            if ($month_filter === '' || harmony_crm_finance_month_key($issue) === $month_filter) {
+                $invoiced_ht += (int) $inv['amount_ht_cents'];
+            }
+            $mk = harmony_crm_finance_month_key($issue);
+            $series_invoices[$mk] = ($series_invoices[$mk] ?? 0) + (int) $inv['amount_ht_cents'];
+        }
+        foreach (harmony_crm_finance_invoice_payments((int) $inv['id']) as $payment) {
+            $rd = (string) $payment['received_date'];
+            if ($rd === '') {
+                continue;
+            }
+            if (!harmony_crm_finance_date_in_period($rd, $from, $to)) {
+                continue;
+            }
+            if ($month_filter !== '' && harmony_crm_finance_month_key($rd) !== $month_filter) {
+                continue;
+            }
+            $mk = harmony_crm_finance_month_key($rd);
+            $series_payments[$mk] = ($series_payments[$mk] ?? 0) + (int) $payment['amount_cents'];
+        }
+    }
+
+    $collected_ttc = array_sum($series_payments);
+    $balance_ttc = 0;
+    $overdue_ttc = 0;
+    $invoices_paid_count = 0;
+    $invoices_partial_count = 0;
+    $invoices_unpaid_count = 0;
+    $invoices_overdue_count = 0;
+    $reference_date = gmdate('Y-m-d');
+    foreach ($invoices as $inv) {
+        $bal = (int) $inv['balance_cents'];
+        $balance_ttc += $bal;
+        if ($bal > 0 && !empty($inv['overdue'])) {
+            $overdue_ttc += $bal;
+            $invoices_overdue_count++;
+        }
+        $ps = (string) ($inv['payment_state'] ?? 'unpaid');
+        if ($ps === 'paid') {
+            $invoices_paid_count++;
+        } elseif ($ps === 'partial') {
+            $invoices_partial_count++;
+        } else {
+            $invoices_unpaid_count++;
+        }
+    }
+
+    return [
+        'period'            => $period,
+        'period_label'      => harmony_crm_finance_period_label($period),
+        'kpi'               => [
+            'quotes_sent_count'  => $quotes_sent_count,
+            'quotes_sent_ht'     => $quotes_sent_ht,
+            'quotes_sent_ht_label' => harmony_crm_finance_format_cents($quotes_sent_ht),
+            'invoiced_ht'        => $invoiced_ht,
+            'invoiced_ht_label'  => harmony_crm_finance_format_cents($invoiced_ht),
+            'collected_ttc'      => $collected_ttc,
+            'collected_ttc_label'=> harmony_crm_finance_format_cents($collected_ttc),
+            'balance_ttc'        => $balance_ttc,
+            'balance_ttc_label'  => harmony_crm_finance_format_cents($balance_ttc),
+            'overdue_ttc'        => $overdue_ttc,
+            'overdue_ttc_label'  => harmony_crm_finance_format_cents($overdue_ttc),
+            'balance_as_of'      => $reference_date,
+            'invoices_paid_count'     => $invoices_paid_count,
+            'invoices_partial_count'  => $invoices_partial_count,
+            'invoices_unpaid_count'   => $invoices_unpaid_count,
+            'invoices_overdue_count'  => $invoices_overdue_count,
+        ],
+        'series'            => [
+            'quotes_ht'    => $series_quotes,
+            'invoices_ht'  => $series_invoices,
+            'payments_ttc' => $series_payments,
+        ],
+    ];
+}
+
+function harmony_crm_finance_period_label(array $period): string
+{
+    $from = (string) ($period['from'] ?? '');
+    $to = (string) ($period['to'] ?? '');
+    if ($from === '' && $to === '') {
+        return __('Toutes les années', 'default');
+    }
+    if ($from !== '' && $to !== '') {
+        return sprintf(
+            /* translators: 1: from date 2: to date */
+            __('%1$s → %2$s', 'default'),
+            $from,
+            $to
+        );
+    }
+
+    return $from !== '' ? $from : $to;
+}
+
+function harmony_crm_finance_filter_documents(array $docs, string $type): array
+{
+    $search = trim((string) ($_POST['search'] ?? ''));
+    $status = sanitize_key((string) ($_POST['doc_status'] ?? ''));
+    $contact_id = isset($_POST['filter_contact_id']) ? (int) $_POST['filter_contact_id'] : 0;
+    $organization_id = isset($_POST['filter_organization_id']) ? (int) $_POST['filter_organization_id'] : 0;
+    $relance = !empty($_POST['filter_relance']);
+    $period = harmony_crm_finance_parse_period_from_request();
+
+    $out = [];
+    foreach ($docs as $doc) {
+        if ($type === 'quote' && ($doc['type'] ?? '') !== 'quote') {
+            continue;
+        }
+        if ($type === 'invoice' && ($doc['type'] ?? '') !== 'invoice') {
+            continue;
+        }
+        if ($contact_id > 0 && (int) ($doc['contact_id'] ?? 0) !== $contact_id) {
+            continue;
+        }
+        if ($organization_id > 0 && (int) ($doc['organization_id'] ?? 0) !== $organization_id) {
+            continue;
+        }
+        if ($search !== '') {
+            $hay = strtolower($doc['reference'] . ' ' . $doc['title'] . ' ' . $doc['contact_name'] . ' ' . $doc['organization_name']);
+            if (!str_contains($hay, strtolower($search))) {
+                continue;
+            }
+        }
+        if ($type === 'quote') {
+            if ($status !== '' && ($doc['status'] ?? '') !== $status) {
+                continue;
+            }
+            $quote_date = harmony_crm_finance_quote_is_sent($doc)
+                ? (string) $doc['sent_date']
+                : (string) ($doc['issue_date'] ?: $doc['created_date']);
+            if (!empty($period['month'])) {
+                if (harmony_crm_finance_month_key($quote_date) !== $period['month']) {
+                    continue;
+                }
+            }
+        }
+        if ($type === 'invoice') {
+            if ($status !== '' && ($doc['payment_state'] ?? '') !== $status) {
+                continue;
+            }
+            if ($relance && empty($doc['overdue'])) {
+                continue;
+            }
+            $issue = (string) $doc['issue_date'];
+            $list_month_basis = sanitize_key((string) ($_POST['list_month_basis'] ?? 'activity'));
+            $month_key = (string) ($period['month'] ?? '');
+            if ($month_key !== '' && $list_month_basis === 'collections') {
+                if (!harmony_crm_finance_invoice_has_payment_in_month(
+                    (int) $doc['id'],
+                    $month_key,
+                    (string) ($period['from'] ?? ''),
+                    (string) ($period['to'] ?? ''),
+                )) {
+                    continue;
+                }
+            } elseif ($month_key !== '') {
+                if (harmony_crm_finance_month_key($issue) !== $month_key) {
+                    continue;
+                }
+            }
+        }
+        $out[] = $doc;
+    }
+
+    usort($out, static function (array $a, array $b): int {
+        $da = (string) ($a['issue_date'] ?? $a['sent_date'] ?? '');
+        $db = (string) ($b['issue_date'] ?? $b['sent_date'] ?? '');
+
+        return strcmp($db, $da);
+    });
+
+    return $out;
+}
+
+function harmony_crm_finance_record_payment_from_request(): void
+{
+    harmony_crm_finance_assert_write_ajax();
+    $invoice_id = isset($_POST['invoice_id']) ? (int) $_POST['invoice_id'] : 0;
+    if ($invoice_id <= 0 || get_post_type($invoice_id) !== HARMONY_CRM_INVOICE_POST_TYPE || !harmony_crm_finance_document_visible($invoice_id)) {
+        wp_send_json_error(['message' => __('Facture introuvable.', 'default')], 404);
+    }
+    $amount_cents = isset($_POST['amount_cents']) ? (int) $_POST['amount_cents'] : harmony_crm_finance_parse_money_to_cents((string) ($_POST['amount'] ?? ''));
+    $received_date = harmony_crm_finance_normalize_date((string) ($_POST['received_date'] ?? gmdate('Y-m-d')));
+    $method = sanitize_text_field(wp_unslash((string) ($_POST['method'] ?? '')));
+    $reference = sanitize_text_field(wp_unslash((string) ($_POST['reference'] ?? '')));
+    $payment_key = sanitize_text_field(wp_unslash((string) ($_POST['payment_key'] ?? '')));
+
+    if ($amount_cents <= 0) {
+        wp_send_json_error(['message' => __('Montant invalide.', 'default')], 400);
+    }
+    $balance = harmony_crm_finance_invoice_balance_cents($invoice_id);
+    if ($amount_cents > $balance) {
+        wp_send_json_error(['message' => __('Le montant dépasse le solde restant.', 'default')], 400);
+    }
+
+    $payments = harmony_crm_finance_invoice_payments($invoice_id);
+    foreach ($payments as $p) {
+        if ($payment_key !== '' && ($p['id'] ?? '') === $payment_key) {
+            wp_send_json_error(['message' => __('Paiement déjà enregistré.', 'default')], 409);
+        }
+    }
+
+    $payment_id = $payment_key !== '' ? $payment_key : wp_generate_password(12, false, false);
+    $payments[] = [
+        'id'            => $payment_id,
+        'received_date' => $received_date,
+        'amount_cents'  => $amount_cents,
+        'method'        => $method,
+        'reference'     => $reference,
+        'created_at'    => gmdate('c'),
+    ];
+    update_post_meta($invoice_id, HARMONY_CRM_FINANCE_PAYMENTS_META, $payments);
+    harmony_crm_finance_append_history($invoice_id, 'payment_recorded', [
+        'payment_id'   => $payment_id,
+        'amount_cents' => $amount_cents,
+        'date'         => $received_date,
+    ]);
+
+    wp_send_json_success([
+        'document' => harmony_crm_finance_get_document($invoice_id),
+        'payments' => harmony_crm_finance_invoice_payments($invoice_id),
+    ]);
+}
+
+function harmony_crm_finance_adjust_payment_from_request(): void
+{
+    harmony_crm_finance_assert_write_ajax();
+    $invoice_id = isset($_POST['invoice_id']) ? (int) $_POST['invoice_id'] : 0;
+    $payment_id = sanitize_text_field(wp_unslash((string) ($_POST['payment_id'] ?? '')));
+    if ($invoice_id <= 0 || $payment_id === '' || !harmony_crm_finance_document_visible($invoice_id)) {
+        wp_send_json_error(['message' => __('Paiement introuvable.', 'default')], 404);
+    }
+    $amount_cents = isset($_POST['amount_cents'])
+        ? (int) $_POST['amount_cents']
+        : harmony_crm_finance_parse_money_to_cents((string) ($_POST['amount'] ?? ''));
+    $received_date = harmony_crm_finance_normalize_date((string) ($_POST['received_date'] ?? ''));
+    $method = sanitize_text_field(wp_unslash((string) ($_POST['method'] ?? '')));
+    $reference = sanitize_text_field(wp_unslash((string) ($_POST['reference'] ?? '')));
+    if ($amount_cents <= 0 || $received_date === '') {
+        wp_send_json_error(['message' => __('Montant et date obligatoires.', 'default')], 400);
+    }
+
+    $payments = harmony_crm_finance_invoice_payments($invoice_id);
+    $index = null;
+    foreach ($payments as $i => $payment) {
+        if (($payment['id'] ?? '') === $payment_id) {
+            $index = $i;
+            break;
+        }
+    }
+    if ($index === null) {
+        wp_send_json_error(['message' => __('Paiement introuvable.', 'default')], 404);
+    }
+
+    $old = $payments[$index];
+    $ttc = (int) get_post_meta($invoice_id, '_harmony_amount_ttc_cents', true);
+    $paid_without = 0;
+    foreach ($payments as $i => $payment) {
+        if ($i !== $index) {
+            $paid_without += (int) ($payment['amount_cents'] ?? 0);
+        }
+    }
+    $max_allowed = max(0, $ttc - $paid_without);
+    if ($amount_cents > $max_allowed) {
+        wp_send_json_error(['message' => __('Le montant dépasse le solde restant.', 'default')], 400);
+    }
+
+    harmony_crm_finance_append_history($invoice_id, 'payment_adjusted', [
+        'payment_id' => $payment_id,
+        'before'     => $old,
+        'after'      => [
+            'amount_cents'  => $amount_cents,
+            'received_date' => $received_date,
+            'method'        => $method,
+            'reference'     => $reference,
+        ],
+    ]);
+
+    $payments[$index] = [
+        'id'            => $payment_id,
+        'received_date' => $received_date,
+        'amount_cents'  => $amount_cents,
+        'method'        => $method,
+        'reference'     => $reference,
+        'created_at'    => (string) ($old['created_at'] ?? gmdate('c')),
+        'adjusted_at'   => gmdate('c'),
+    ];
+    update_post_meta($invoice_id, HARMONY_CRM_FINANCE_PAYMENTS_META, $payments);
+
+    wp_send_json_success([
+        'document' => harmony_crm_finance_get_document($invoice_id),
+        'payments' => harmony_crm_finance_invoice_payments($invoice_id),
+    ]);
+}
+
+function harmony_crm_finance_delete_payment_from_request(): void
+{
+    harmony_crm_finance_assert_write_ajax();
+    $invoice_id = isset($_POST['invoice_id']) ? (int) $_POST['invoice_id'] : 0;
+    $payment_id = sanitize_text_field(wp_unslash((string) ($_POST['payment_id'] ?? '')));
+    if ($invoice_id <= 0 || $payment_id === '' || !harmony_crm_finance_document_visible($invoice_id)) {
+        wp_send_json_error(['message' => __('Paiement introuvable.', 'default')], 404);
+    }
+    if (get_post_type($invoice_id) !== HARMONY_CRM_INVOICE_POST_TYPE) {
+        wp_send_json_error(['message' => __('Facture introuvable.', 'default')], 404);
+    }
+
+    $payments = harmony_crm_finance_invoice_payments($invoice_id);
+    $index = null;
+    foreach ($payments as $i => $payment) {
+        if (($payment['id'] ?? '') === $payment_id) {
+            $index = $i;
+            break;
+        }
+    }
+    if ($index === null) {
+        wp_send_json_error(['message' => __('Paiement introuvable.', 'default')], 404);
+    }
+
+    $removed = $payments[$index];
+    array_splice($payments, (int) $index, 1);
+    update_post_meta($invoice_id, HARMONY_CRM_FINANCE_PAYMENTS_META, $payments);
+    harmony_crm_finance_append_history($invoice_id, 'payment_removed', [
+        'payment_id' => $payment_id,
+        'payment'    => $removed,
+    ]);
+
+    wp_send_json_success([
+        'document' => harmony_crm_finance_get_document($invoice_id),
+        'payments' => harmony_crm_finance_invoice_payments($invoice_id),
+    ]);
+}
+
+function harmony_crm_finance_mark_unpaid_from_request(): void
+{
+    harmony_crm_finance_assert_write_ajax();
+    $invoice_id = isset($_POST['invoice_id']) ? (int) $_POST['invoice_id'] : 0;
+    if ($invoice_id <= 0 || !harmony_crm_finance_document_visible($invoice_id)) {
+        wp_send_json_error(['message' => __('Facture introuvable.', 'default')], 404);
+    }
+    if (get_post_type($invoice_id) !== HARMONY_CRM_INVOICE_POST_TYPE) {
+        wp_send_json_error(['message' => __('Facture introuvable.', 'default')], 404);
+    }
+
+    $payments = harmony_crm_finance_invoice_payments($invoice_id);
+    if ($payments === []) {
+        wp_send_json_success([
+            'document' => harmony_crm_finance_get_document($invoice_id),
+            'payments' => [],
+        ]);
+    }
+
+    harmony_crm_finance_append_history($invoice_id, 'payments_cleared', [
+        'payments' => $payments,
+    ]);
+    update_post_meta($invoice_id, HARMONY_CRM_FINANCE_PAYMENTS_META, []);
+
+    wp_send_json_success([
+        'document' => harmony_crm_finance_get_document($invoice_id),
+        'payments' => [],
+    ]);
+}
+
+function harmony_crm_finance_delete_document_from_request(): void
+{
+    harmony_crm_finance_assert_write_ajax();
+    $id = isset($_POST['id']) ? (int) $_POST['id'] : 0;
+    $type = get_post_type($id);
+    if ($id <= 0 || !in_array($type, [HARMONY_CRM_QUOTE_POST_TYPE, HARMONY_CRM_INVOICE_POST_TYPE], true)) {
+        wp_send_json_error(['message' => __('Document introuvable.', 'default')], 404);
+    }
+    if (!harmony_crm_finance_document_visible($id)) {
+        wp_send_json_error(['message' => __('Document introuvable.', 'default')], 404);
+    }
+    if ($type === HARMONY_CRM_INVOICE_POST_TYPE && harmony_crm_finance_invoice_paid_cents($id) > 0) {
+        wp_send_json_error(['message' => __('Impossible de supprimer une facture avec des paiements enregistrés.', 'default')], 400);
+    }
+    harmony_crm_finance_append_history($id, 'document_trashed');
+    if (!wp_trash_post($id)) {
+        wp_send_json_error(['message' => __('Suppression impossible.', 'default')], 500);
+    }
+    wp_send_json_success(['deleted' => true]);
+}
+
+function harmony_crm_finance_ajax_search_picker_contacts(): void
+{
+    harmony_crm_finance_assert_view_ajax();
+    $query = isset($_POST['q']) ? (string) wp_unslash((string) $_POST['q']) : '';
+    $limit = isset($_POST['limit']) ? (int) $_POST['limit'] : 15;
+    $limit = max(1, min(30, $limit));
+    if (!function_exists('harmony_crm_search_task_picker_contacts')) {
+        wp_send_json_success(['contacts' => []]);
+    }
+    wp_send_json_success(['contacts' => harmony_crm_search_task_picker_contacts($query, $limit)]);
+}
+
+function harmony_crm_finance_ajax_search_picker_organizations(): void
+{
+    harmony_crm_finance_assert_view_ajax();
+    $search = isset($_POST['q']) ? sanitize_text_field(wp_unslash((string) $_POST['q'])) : '';
+    if (!function_exists('harmony_crm_query_organizations')) {
+        wp_send_json_success(['organizations' => []]);
+    }
+    $result = harmony_crm_query_organizations($search, 1, 15, false);
+    $orgs = [];
+    foreach (($result['organizations'] ?? []) as $row) {
+        if (!is_array($row)) {
+            continue;
+        }
+        $orgs[] = [
+            'id'   => (int) ($row['id'] ?? 0),
+            'name' => (string) ($row['name'] ?? ''),
+        ];
+    }
+    wp_send_json_success(['organizations' => $orgs]);
+}
+
+function harmony_crm_finance_mark_paid_from_request(): void
+{
+    harmony_crm_finance_assert_write_ajax();
+    $invoice_id = isset($_POST['invoice_id']) ? (int) $_POST['invoice_id'] : 0;
+    $received_date = harmony_crm_finance_normalize_date((string) ($_POST['received_date'] ?? ''));
+    if ($received_date === '') {
+        wp_send_json_error(['message' => __('Date de paiement obligatoire.', 'default')], 400);
+    }
+    if ($invoice_id <= 0 || !harmony_crm_finance_document_visible($invoice_id)) {
+        wp_send_json_error(['message' => __('Facture introuvable.', 'default')], 404);
+    }
+    $balance = harmony_crm_finance_invoice_balance_cents($invoice_id);
+    if ($balance <= 0) {
+        wp_send_json_success(['document' => harmony_crm_finance_get_document($invoice_id)]);
+    }
+    $_POST['invoice_id'] = (string) $invoice_id;
+    $_POST['amount_cents'] = (string) $balance;
+    $_POST['received_date'] = $received_date;
+    $_POST['method'] = 'mark_paid';
+    harmony_crm_finance_record_payment_from_request();
+}
+
+function harmony_crm_finance_ajax_dashboard(): void
+{
+    harmony_crm_finance_assert_view_ajax();
+    $period = harmony_crm_finance_parse_period_from_request();
+    $period_for_chart = $period;
+    $period_for_chart['month'] = '';
+    $data = harmony_crm_finance_build_dashboard($period_for_chart);
+    if (!empty($period['compare'])) {
+        $prev_period = harmony_crm_finance_period_previous_year($period);
+        $prev_period['month'] = '';
+        $data['kpi_previous'] = harmony_crm_finance_build_dashboard($prev_period)['kpi'];
+        $data['period_previous_label'] = harmony_crm_finance_period_label($prev_period);
+    }
+    $data['period'] = $period;
+    $data['list_month_label'] = ($period['month'] ?? '') !== ''
+        ? harmony_crm_finance_month_label_fr((string) $period['month'])
+        : '';
+    $list_month_basis = sanitize_key((string) ($_POST['list_month_basis'] ?? 'activity'));
+    $data['list_month_basis'] = $list_month_basis;
+    $data['list_month_basis_label'] = $list_month_basis === 'collections'
+        ? __('encaissements du mois', 'default')
+        : __('activité du mois', 'default');
+    $data['quotes'] = harmony_crm_finance_filter_documents(harmony_crm_finance_load_all_quotes(), 'quote');
+    $data['invoices'] = harmony_crm_finance_filter_documents(harmony_crm_finance_load_all_invoices(), 'invoice');
+    $data['quote_statuses'] = harmony_crm_finance_quote_statuses();
+    $data['invoice_states'] = [
+        'unpaid'  => __('À payer', 'default'),
+        'partial' => __('Partiellement payée', 'default'),
+        'paid'    => __('Payée', 'default'),
+    ];
+    wp_send_json_success($data);
+}
+
+function harmony_crm_finance_ajax_get_document(): void
+{
+    harmony_crm_finance_assert_view_ajax();
+    $id = isset($_POST['id']) ? (int) $_POST['id'] : 0;
+    $doc = harmony_crm_finance_get_document($id);
+    if ($doc === null) {
+        wp_send_json_error(['message' => __('Document introuvable.', 'default')], 404);
+    }
+    $history = get_post_meta($id, HARMONY_CRM_FINANCE_HISTORY_META, true);
+    $payments = get_post_type($id) === HARMONY_CRM_INVOICE_POST_TYPE ? harmony_crm_finance_invoice_payments($id) : [];
+    wp_send_json_success([
+        'document' => $doc,
+        'history'  => is_array($history) ? $history : [],
+        'payments' => $payments,
+        'pdf_filename' => (string) get_post_meta($id, '_harmony_pdf_filename', true),
+    ]);
+}
+
+function harmony_crm_finance_ajax_list_for_contact(): void
+{
+    harmony_crm_finance_assert_view_ajax();
+    $contact_id = isset($_POST['contact_id']) ? (int) $_POST['contact_id'] : 0;
+    if ($contact_id <= 0 || !harmony_crm_contact_visible_for_data_scope((string) $contact_id)) {
+        wp_send_json_error(['message' => __('Contact introuvable.', 'default')], 404);
+    }
+    $_POST['filter_contact_id'] = (string) $contact_id;
+    unset($_POST['filter_organization_id']);
+    $_POST['period_preset'] = 'all';
+    $_POST['period_from'] = '';
+    $_POST['period_to'] = '';
+    $_POST['month'] = '';
+    wp_send_json_success([
+        'quotes'   => harmony_crm_finance_filter_documents(harmony_crm_finance_load_all_quotes(), 'quote'),
+        'invoices' => harmony_crm_finance_filter_documents(harmony_crm_finance_load_all_invoices(), 'invoice'),
+    ]);
+}
+
+function harmony_crm_finance_ajax_list_for_organization(): void
+{
+    harmony_crm_finance_assert_view_ajax();
+    $organization_id = isset($_POST['organization_id']) ? (int) $_POST['organization_id'] : 0;
+    if ($organization_id <= 0 || get_post_type($organization_id) !== HARMONY_CRM_ORGANIZATION_POST_TYPE) {
+        wp_send_json_error(['message' => __('Organisation introuvable.', 'default')], 404);
+    }
+    $_POST['filter_organization_id'] = (string) $organization_id;
+    unset($_POST['filter_contact_id']);
+    $_POST['period_preset'] = 'all';
+    $_POST['period_from'] = '';
+    $_POST['period_to'] = '';
+    $_POST['month'] = '';
+    wp_send_json_success([
+        'quotes'   => harmony_crm_finance_filter_documents(harmony_crm_finance_load_all_quotes(), 'quote'),
+        'invoices' => harmony_crm_finance_filter_documents(harmony_crm_finance_load_all_invoices(), 'invoice'),
+    ]);
+}
+
+function harmony_crm_finance_ajax_upload_pdf(): void
+{
+    harmony_crm_finance_assert_write_ajax();
+    $id = isset($_POST['id']) ? (int) $_POST['id'] : 0;
+    if (!isset($_FILES['pdf'])) {
+        wp_send_json_error(['message' => __('Aucun fichier.', 'default')], 400);
+    }
+    $result = harmony_crm_finance_store_pdf($id, $_FILES['pdf']);
+    if (isset($result['error'])) {
+        wp_send_json_error(['message' => (string) $result['error']], 400);
+    }
+    wp_send_json_success([
+        'document'  => harmony_crm_finance_get_document($id),
+        'filename'  => $result['filename'],
+        'warnings'  => $result['warnings'] ?? [],
+    ]);
+}
+
+function harmony_crm_finance_ajax_download_pdf(): void
+{
+    harmony_crm_finance_assert_view_ajax();
+    $id = isset($_GET['id']) ? (int) $_GET['id'] : (isset($_POST['id']) ? (int) $_POST['id'] : 0);
+    if ($id <= 0 || !harmony_crm_finance_document_visible($id)) {
+        wp_die(__('Non autorisé.', 'default'), '', ['response' => 403]);
+    }
+    $path = (string) get_post_meta($id, HARMONY_CRM_FINANCE_PDF_META, true);
+    if ($path === '' || !is_readable($path)) {
+        wp_die(__('Fichier introuvable.', 'default'), '', ['response' => 404]);
+    }
+    $filename = (string) get_post_meta($id, '_harmony_pdf_filename', true);
+    if ($filename === '') {
+        $filename = basename($path);
+    }
+    header('Content-Type: application/pdf');
+    header('Content-Disposition: inline; filename="' . rawurlencode($filename) . '"');
+    header('Content-Length: ' . (string) filesize($path));
+    readfile($path);
+    exit;
+}
+
+function harmony_crm_finance_ajax_export_csv(): void
+{
+    harmony_crm_finance_assert_view_ajax();
+    $tab = sanitize_key((string) ($_POST['tab'] ?? 'invoice'));
+    $docs = $tab === 'quote'
+        ? harmony_crm_finance_filter_documents(harmony_crm_finance_load_all_quotes(), 'quote')
+        : harmony_crm_finance_filter_documents(harmony_crm_finance_load_all_invoices(), 'invoice');
+
+    $rows = [];
+    $rows[] = ['type', 'reference', 'title', 'ht', 'ttc', 'date', 'client', 'organisation', 'statut'];
+    foreach ($docs as $doc) {
+        $rows[] = [
+            $doc['type'],
+            $doc['reference'],
+            $doc['title'],
+            harmony_crm_finance_format_cents((int) $doc['amount_ht_cents'], false),
+            harmony_crm_finance_format_cents((int) $doc['amount_ttc_cents'], false),
+            $doc['issue_date'] ?: $doc['sent_date'],
+            $doc['contact_name'],
+            $doc['organization_name'],
+            $doc['status'] ?? $doc['payment_state'] ?? '',
+        ];
+    }
+
+    $csv = fopen('php://temp', 'r+');
+    foreach ($rows as $row) {
+        fputcsv($csv, $row, ';');
+    }
+    rewind($csv);
+    $content = stream_get_contents($csv) ?: '';
+    fclose($csv);
+
+    wp_send_json_success(['csv' => $content, 'filename' => 'finances-' . $tab . '-' . gmdate('Y-m-d') . '.csv']);
+}
+
+function harmony_crm_register_finance_post_types(): void
+{
+    register_post_type(HARMONY_CRM_QUOTE_POST_TYPE, [
+        'labels'   => ['name' => __('Devis CRM', 'default')],
+        'public'   => false,
+        'show_ui'  => false,
+        'supports' => ['title'],
+    ]);
+    register_post_type(HARMONY_CRM_INVOICE_POST_TYPE, [
+        'labels'   => ['name' => __('Factures CRM', 'default')],
+        'public'   => false,
+        'show_ui'  => false,
+        'supports' => ['title'],
+    ]);
+}
+add_action('init', 'harmony_crm_register_finance_post_types', 5);
+
+/**
+ * Jeu de données éphémère pour les tests d’acceptation (marqué meta _harmony_finance_acceptance_test).
+ *
+ * @return array{ok: bool, messages: string[]}
+ */
+function harmony_crm_finance_run_acceptance_tests(): array
+{
+    $messages = [];
+    $failed = false;
+    $assert = static function (bool $cond, string $label) use (&$messages, &$failed): void {
+        if ($cond) {
+            $messages[] = 'OK — ' . $label;
+        } else {
+            $failed = true;
+            $messages[] = 'ÉCHEC — ' . $label;
+        }
+    };
+
+    $cleanup = static function (): void {
+        $ids = get_posts([
+            'post_type'              => [HARMONY_CRM_QUOTE_POST_TYPE, HARMONY_CRM_INVOICE_POST_TYPE],
+            'post_status'            => 'any',
+            'posts_per_page'         => -1,
+            'fields'                 => 'ids',
+            'no_found_rows'          => true,
+            'update_post_meta_cache' => false,
+            'meta_query'             => [
+                [
+                    'key'   => '_harmony_finance_acceptance_test',
+                    'value' => '1',
+                ],
+            ],
+        ]);
+        foreach ($ids as $id) {
+            wp_delete_post((int) $id, true);
+        }
+    };
+
+    $insert_quote = static function (string $ref, int $ht_cents, string $sent_date, string $status = 'sent'): int {
+        $id = (int) wp_insert_post([
+            'post_type'   => HARMONY_CRM_QUOTE_POST_TYPE,
+            'post_status' => 'publish',
+            'post_title'  => $ref,
+        ], true);
+        update_post_meta($id, '_harmony_finance_acceptance_test', '1');
+        update_post_meta($id, '_harmony_reference', $ref);
+        update_post_meta($id, '_harmony_amount_ht_cents', $ht_cents);
+        update_post_meta($id, '_harmony_amount_ttc_cents', $ht_cents);
+        update_post_meta($id, '_harmony_issue_date', $sent_date);
+        update_post_meta($id, '_harmony_sent_date', $status === 'draft' ? '' : $sent_date);
+        update_post_meta($id, '_harmony_quote_status', $status);
+
+        return $id;
+    };
+
+    $insert_invoice = static function (string $ref, int $ht_cents, int $ttc_cents, string $issue_date, int $quote_id = 0): int {
+        $id = (int) wp_insert_post([
+            'post_type'   => HARMONY_CRM_INVOICE_POST_TYPE,
+            'post_status' => 'publish',
+            'post_title'  => $ref,
+        ], true);
+        update_post_meta($id, '_harmony_finance_acceptance_test', '1');
+        update_post_meta($id, '_harmony_reference', $ref);
+        update_post_meta($id, '_harmony_amount_ht_cents', $ht_cents);
+        update_post_meta($id, '_harmony_amount_ttc_cents', $ttc_cents);
+        update_post_meta($id, '_harmony_issue_date', $issue_date);
+        update_post_meta($id, '_harmony_quote_id', $quote_id);
+
+        return $id;
+    };
+
+    $append_payment = static function (int $invoice_id, int $amount_cents, string $received_date): void {
+        $payments = harmony_crm_finance_invoice_payments($invoice_id);
+        $payments[] = [
+            'id'            => wp_generate_password(10, false, false),
+            'received_date' => $received_date,
+            'amount_cents'  => $amount_cents,
+            'method'        => 'test',
+            'reference'     => '',
+            'created_at'    => gmdate('c'),
+        ];
+        update_post_meta($invoice_id, HARMONY_CRM_FINANCE_PAYMENTS_META, $payments);
+    };
+
+    $balance_as_of = static function (int $invoice_id, string $as_of): int {
+        $ttc = (int) get_post_meta($invoice_id, '_harmony_amount_ttc_cents', true);
+        $paid = 0;
+        foreach (harmony_crm_finance_invoice_payments($invoice_id) as $payment) {
+            $rd = (string) ($payment['received_date'] ?? '');
+            if ($rd !== '' && $rd <= $as_of) {
+                $paid += (int) ($payment['amount_cents'] ?? 0);
+            }
+        }
+
+        return max(0, $ttc - $paid);
+    };
+
+    $cleanup();
+
+    $quote_id = $insert_quote('ACCEPT-DEV-1', 100000, '2026-12-15', 'sent');
+    $invoice_id = $insert_invoice('ACCEPT-FAC-1', 100000, 120000, '2027-01-10', $quote_id);
+    $append_payment($invoice_id, 60000, '2027-02-15');
+    $append_payment($invoice_id, 60000, '2027-03-20');
+
+    $period_all = ['preset' => 'all', 'from' => '', 'to' => '', 'compare' => false, 'month' => ''];
+    $dash = harmony_crm_finance_build_dashboard($period_all);
+    $series = $dash['series'];
+
+    $assert(($series['quotes_ht']['2026-12'] ?? 0) === 100000, 'décembre 2026 — devis envoyés HT 1 000 €');
+    $assert(($series['invoices_ht']['2027-01'] ?? 0) === 100000, 'janvier 2027 — facture émise HT');
+    $assert(($series['payments_ttc']['2027-02'] ?? 0) === 60000, 'février 2027 — encaissement 600 € TTC');
+    $assert(($series['payments_ttc']['2027-03'] ?? 0) === 60000, 'mars 2027 — encaissement 600 € TTC');
+    $assert(harmony_crm_finance_invoice_payment_state($invoice_id) === 'paid', 'facture payée après les deux règlements');
+    update_post_meta($invoice_id, HARMONY_CRM_FINANCE_PAYMENTS_META, []);
+    $assert(harmony_crm_finance_invoice_payment_state($invoice_id) === 'unpaid', 'facture à payer après annulation des encaissements');
+    $assert(harmony_crm_finance_invoice_balance_cents($invoice_id) === 120000, 'solde TTC rétabli après annulation');
+    $append_payment($invoice_id, 60000, '2027-02-15');
+    $append_payment($invoice_id, 60000, '2027-03-20');
+    $assert($balance_as_of($invoice_id, '2027-02-28') === 60000, 'au 28 février 2027 — reste à encaisser 600 € TTC');
+
+    $dash_feb = harmony_crm_finance_build_dashboard([
+        'preset' => 'custom',
+        'from'   => '2027-02-01',
+        'to'     => '2027-02-28',
+        'compare' => false,
+        'month'  => '',
+    ]);
+    $assert(($dash_feb['series']['payments_ttc']['2027-02'] ?? 0) === 60000, 'période février — un seul encaissement dans les agrégats');
+
+    $partial_id = $insert_invoice('ACCEPT-FAC-PART', 50000, 60000, '2027-02-01', 0);
+    $append_payment($partial_id, 30000, '2027-02-10');
+    $assert(harmony_crm_finance_invoice_payment_state($partial_id) === 'partial', 'facture partiellement payée en février');
+
+    $second_invoice = $insert_invoice('ACCEPT-FAC-2', 20000, 24000, '2027-01-20', $quote_id);
+    $dash_quotes = harmony_crm_finance_build_dashboard([
+        'preset' => 'custom',
+        'from'   => '2026-12-01',
+        'to'     => '2026-12-31',
+        'compare' => false,
+        'month'  => '',
+    ]);
+    $assert(($dash_quotes['kpi']['quotes_sent_count'] ?? 0) === 1, 'deux factures sur un devis ne doublent pas le compteur de devis envoyés');
+    $assert(($dash_quotes['kpi']['quotes_sent_ht'] ?? 0) === 100000, 'montant HT devis inchangé avec plusieurs factures liées');
+
+    $draft_id = $insert_quote('ACCEPT-DRAFT', 50000, '2026-12-20', 'draft');
+    $dash_dec = harmony_crm_finance_build_dashboard([
+        'preset' => 'custom',
+        'from'   => '2026-12-01',
+        'to'     => '2026-12-31',
+        'compare' => false,
+        'month'  => '',
+    ]);
+    $assert(($dash_dec['kpi']['quotes_sent_count'] ?? 0) === 1, 'brouillon sans envoi exclu des devis envoyés');
+
+    update_post_meta($quote_id, '_harmony_quote_status', 'accepted');
+    $dash_after = harmony_crm_finance_build_dashboard([
+        'preset' => 'custom',
+        'from'   => '2026-12-01',
+        'to'     => '2026-12-31',
+        'compare' => false,
+        'month'  => '',
+    ]);
+    $assert(($dash_after['series']['quotes_ht']['2026-12'] ?? 0) === 100000, 'changement de statut ne déplace pas le devis envoyé');
+
+    $cleanup();
+    unset($draft_id, $quote_id, $invoice_id, $second_invoice, $partial_id);
+
+    return ['ok' => !$failed, 'messages' => $messages];
+}
+
+function harmony_crm_finance_delete_demo_seed(): int
+{
+    $ids = get_posts([
+        'post_type'              => [HARMONY_CRM_QUOTE_POST_TYPE, HARMONY_CRM_INVOICE_POST_TYPE],
+        'post_status'            => 'any',
+        'posts_per_page'         => -1,
+        'fields'                 => 'ids',
+        'no_found_rows'          => true,
+        'update_post_meta_cache' => false,
+        'meta_query'             => [
+            [
+                'key'   => HARMONY_CRM_FINANCE_DEMO_SEED_META,
+                'value' => '1',
+            ],
+        ],
+    ]);
+    $deleted = 0;
+    foreach ($ids as $post_id) {
+        if (wp_delete_post((int) $post_id, true)) {
+            $deleted++;
+        }
+    }
+
+    return $deleted;
+}
+
+/**
+ * @return array{quotes: int, invoices: int, contacts_used: int}
+ */
+function harmony_crm_finance_seed_demo(int $quote_count = 30, int $invoice_count = 25, bool $replace = false): array
+{
+    if (function_exists('set_time_limit')) {
+        set_time_limit(0);
+    }
+    $quote_count = max(0, $quote_count);
+    $invoice_count = max(0, $invoice_count);
+
+    if ($replace) {
+        harmony_crm_finance_delete_demo_seed();
+    }
+
+    $contact_ids = get_posts([
+        'post_type'              => HARMONY_CRM_CONTACT_POST_TYPE,
+        'post_status'            => 'publish',
+        'posts_per_page'         => 80,
+        'fields'                 => 'ids',
+        'orderby'                => 'date',
+        'order'                  => 'DESC',
+        'no_found_rows'          => true,
+        'update_post_meta_cache' => false,
+    ]);
+    if ($contact_ids === [] && function_exists('harmony_crm_seed_contacts')) {
+        harmony_crm_seed_contacts(40, false);
+        $contact_ids = get_posts([
+            'post_type'              => HARMONY_CRM_CONTACT_POST_TYPE,
+            'post_status'            => 'publish',
+            'posts_per_page'         => 80,
+            'fields'                 => 'ids',
+            'orderby'                => 'date',
+            'order'                  => 'DESC',
+            'no_found_rows'          => true,
+            'update_post_meta_cache' => false,
+        ]);
+    }
+
+    $client_names = [
+        'Atelier Lumière', 'Boutique Rivage', 'Cabinet Rivière', 'Dataflow SAS', 'Éclipse Media',
+        'Ferme des Acacias', 'Groupe Horizon', 'Helios Conseil', 'Immo Plein Sud', 'Jardin & Co',
+        'Kline Digital', 'Lézard Créatif', 'Maison Orval', 'Nordéa Transport', 'Océane Design',
+        'Printemps Vert', 'Quartz Analytics', 'Réseau Atlas', 'Studio Marnay', 'Tisséo Pro',
+        'Utile & Fils', 'Vecteur 8', 'West Park Hôtel', 'Xenon Labs', 'Yacht Services',
+        'Zénith Avocats', 'Agora Formation', 'Bâtisseurs Unis', 'Côté Saveurs', 'Delta Industrie',
+    ];
+    $quote_statuses = ['sent', 'sent', 'sent', 'accepted', 'accepted', 'refused', 'expired', 'draft'];
+    $month_slots = [
+        '2024-01', '2024-03', '2024-05', '2024-07', '2024-09', '2024-11',
+        '2025-02', '2025-04', '2025-06', '2025-08', '2025-10', '2025-12',
+        '2026-01', '2026-02', '2026-03', '2026-04', '2026-06', '2026-07',
+        '2026-08', '2026-09', '2026-10', '2026-11', '2026-12',
+    ];
+
+    wp_suspend_cache_addition(true);
+    $quotes_created = 0;
+    $quote_ids_by_index = [];
+
+    for ($i = 1; $i <= $quote_count; $i++) {
+        $slot = $month_slots[($i - 1) % count($month_slots)];
+        $day = (($i * 3) % 26) + 1;
+        $issue_date = sprintf('%s-%02d', $slot, $day);
+        $status = $quote_statuses[$i % count($quote_statuses)];
+        $sent_date = $status === 'draft' ? '' : $issue_date;
+        $client = $client_names[($i - 1) % count($client_names)];
+        $contact_id = $contact_ids !== [] ? (int) $contact_ids[($i - 1) % count($contact_ids)] : 0;
+        $ht_cents = (int) (wp_rand(350, 420) * 10000);
+        $ttc_cents = (int) round($ht_cents * 1.2);
+        $reference = sprintf('DEMO-DEV-%s-%03d', str_replace('-', '', $slot), $i);
+
+        $id = (int) wp_insert_post([
+            'post_type'   => HARMONY_CRM_QUOTE_POST_TYPE,
+            'post_status' => 'publish',
+            'post_title'  => $reference,
+        ], true);
+        if ($id <= 0) {
+            continue;
+        }
+        update_post_meta($id, HARMONY_CRM_FINANCE_DEMO_SEED_META, '1');
+        update_post_meta($id, '_harmony_reference', $reference);
+        update_post_meta($id, '_harmony_title', 'Prestation — ' . $client);
+        update_post_meta($id, '_harmony_amount_ht_cents', $ht_cents);
+        update_post_meta($id, '_harmony_amount_ttc_cents', $ttc_cents);
+        update_post_meta($id, '_harmony_issue_date', $issue_date);
+        update_post_meta($id, '_harmony_created_date', $issue_date);
+        update_post_meta($id, '_harmony_sent_date', $sent_date);
+        update_post_meta($id, '_harmony_valid_until', date('Y-m-d', strtotime($issue_date . ' +45 days')));
+        update_post_meta($id, '_harmony_quote_status', $status);
+        update_post_meta($id, '_harmony_contact_id', $contact_id);
+        update_post_meta($id, '_harmony_organization_id', 0);
+        update_post_meta($id, '_harmony_dossier', 'Démo finances ' . $slot);
+        update_post_meta($id, '_harmony_notes', 'Jeu de données fictif (seed demo).');
+        harmony_crm_finance_append_history($id, 'quote_created');
+        $quote_ids_by_index[$i] = $id;
+        $quotes_created++;
+    }
+
+    $invoice_payment_plan = [
+        'paid', 'paid', 'paid', 'paid', 'paid', 'paid', 'paid', 'paid',
+        'partial', 'partial', 'partial', 'partial', 'partial',
+        'unpaid', 'unpaid', 'unpaid', 'unpaid', 'unpaid', 'unpaid', 'unpaid',
+        'overdue', 'overdue', 'overdue', 'overdue', 'overdue',
+    ];
+    $invoice_slots = [
+        '2024-02', '2024-04', '2024-06', '2024-08', '2024-10', '2024-12',
+        '2025-01', '2025-03', '2025-05', '2025-07', '2025-09', '2025-11',
+        '2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06',
+        '2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12', '2025-12',
+    ];
+    $today = gmdate('Y-m-d');
+    $invoices_created = 0;
+
+    for ($i = 1; $i <= $invoice_count; $i++) {
+        $slot = $invoice_slots[($i - 1) % count($invoice_slots)];
+        $day = (($i * 5) % 27) + 1;
+        $issue_date = sprintf('%s-%02d', $slot, $day);
+        $client = $client_names[($i + 7) % count($client_names)];
+        $contact_id = $contact_ids !== [] ? (int) $contact_ids[($i + 3) % count($contact_ids)] : 0;
+        $ht_cents = (int) (wp_rand(420, 900) * 10000);
+        $ttc_cents = (int) round($ht_cents * 1.2);
+        $reference = sprintf('DEMO-FAC-%s-%03d', str_replace('-', '', $slot), $i);
+        $quote_id = isset($quote_ids_by_index[$i]) && wp_rand(0, 1) === 1 ? (int) $quote_ids_by_index[$i] : 0;
+
+        $id = (int) wp_insert_post([
+            'post_type'   => HARMONY_CRM_INVOICE_POST_TYPE,
+            'post_status' => 'publish',
+            'post_title'  => $reference,
+        ], true);
+        if ($id <= 0) {
+            continue;
+        }
+
+        $plan = $invoice_payment_plan[($i - 1) % count($invoice_payment_plan)];
+        $due_date = date('Y-m-d', strtotime($issue_date . ' +30 days'));
+        if ($plan === 'overdue') {
+            $due_date = date('Y-m-d', strtotime($today . ' -' . wp_rand(15, 90) . ' days'));
+            if ($due_date >= $issue_date) {
+                $due_date = date('Y-m-d', strtotime($issue_date . ' +15 days'));
+            }
+        } elseif ($plan === 'paid' || $plan === 'partial') {
+            $due_date = date('Y-m-d', strtotime($issue_date . ' +45 days'));
+        }
+
+        update_post_meta($id, HARMONY_CRM_FINANCE_DEMO_SEED_META, '1');
+        update_post_meta($id, '_harmony_reference', $reference);
+        update_post_meta($id, '_harmony_title', 'Facturation — ' . $client);
+        update_post_meta($id, '_harmony_amount_ht_cents', $ht_cents);
+        update_post_meta($id, '_harmony_amount_ttc_cents', $ttc_cents);
+        update_post_meta($id, '_harmony_issue_date', $issue_date);
+        update_post_meta($id, '_harmony_due_date', $due_date);
+        update_post_meta($id, '_harmony_contact_id', $contact_id);
+        update_post_meta($id, '_harmony_organization_id', 0);
+        update_post_meta($id, '_harmony_quote_id', $quote_id);
+        update_post_meta($id, '_harmony_dossier', 'Démo finances ' . $slot);
+        update_post_meta($id, '_harmony_notes', 'Jeu de données fictif (seed demo).');
+        harmony_crm_finance_append_history($id, 'invoice_created');
+
+        $payments = [];
+        if ($plan === 'paid') {
+            $pay_date = date('Y-m-d', strtotime($issue_date . ' +' . wp_rand(10, 40) . ' days'));
+            $payments[] = [
+                'id'            => wp_generate_password(10, false, false),
+                'received_date' => $pay_date,
+                'amount_cents'  => $ttc_cents,
+                'method'        => 'virement',
+                'reference'     => 'DEMO-PAY-' . $i,
+                'created_at'    => gmdate('c'),
+            ];
+        } elseif ($plan === 'partial') {
+            $first = (int) round($ttc_cents * (wp_rand(35, 65) / 100));
+            $pay_date = date('Y-m-d', strtotime($issue_date . ' +' . wp_rand(8, 35) . ' days'));
+            $payments[] = [
+                'id'            => wp_generate_password(10, false, false),
+                'received_date' => $pay_date,
+                'amount_cents'  => $first,
+                'method'        => 'carte',
+                'reference'     => 'DEMO-ACOMPTE-' . $i,
+                'created_at'    => gmdate('c'),
+            ];
+        }
+        if ($payments !== []) {
+            update_post_meta($id, HARMONY_CRM_FINANCE_PAYMENTS_META, $payments);
+            harmony_crm_finance_append_history($id, 'payment_recorded', ['count' => count($payments)]);
+        }
+
+        $invoices_created++;
+    }
+
+    wp_suspend_cache_addition(false);
+
+    return [
+        'quotes'         => $quotes_created,
+        'invoices'       => $invoices_created,
+        'contacts_used'  => count($contact_ids),
+    ];
+}
+
+if (defined('WP_CLI') && WP_CLI && class_exists('WP_CLI')) {
+    \WP_CLI::add_command('harmony seed-finances-demo', static function (array $args, array $assoc_args): void {
+        $quotes = isset($assoc_args['quotes']) ? (int) $assoc_args['quotes'] : 30;
+        $invoices = isset($assoc_args['invoices']) ? (int) $assoc_args['invoices'] : 25;
+        $replace = !empty($assoc_args['replace']);
+        $result = harmony_crm_finance_seed_demo($quotes, $invoices, $replace);
+        \WP_CLI::success(sprintf(
+            '%d devis et %d factures fictifs créés (%d contacts utilisés).',
+            $result['quotes'],
+            $result['invoices'],
+            $result['contacts_used'],
+        ));
+        \WP_CLI::log('Références préfixées DEMO-DEV- / DEMO-FAC- — périodes 2024–2026.');
+        \WP_CLI::log('Suppression : wp harmony seed-finances-demo --replace');
+    });
+
+    \WP_CLI::add_command('harmony test-finances', static function (): void {
+        $result = harmony_crm_finance_run_acceptance_tests();
+        foreach ($result['messages'] as $line) {
+            if (str_starts_with($line, 'ÉCHEC')) {
+                \WP_CLI::warning($line);
+            } else {
+                \WP_CLI::log($line);
+            }
+        }
+        if ($result['ok']) {
+            \WP_CLI::success('Tests finances OK.');
+        } else {
+            \WP_CLI::error('Au moins un test finances a échoué.', false);
+            exit(1);
+        }
+    });
+}
+
+add_action('wp_ajax_harmony_finances_dashboard', 'harmony_crm_finance_ajax_dashboard');
+add_action('wp_ajax_harmony_finances_get_document', 'harmony_crm_finance_ajax_get_document');
+add_action('wp_ajax_harmony_finances_save_quote', 'harmony_crm_finance_save_quote_from_request');
+add_action('wp_ajax_harmony_finances_save_invoice', 'harmony_crm_finance_save_invoice_from_request');
+add_action('wp_ajax_harmony_finances_upload_pdf', 'harmony_crm_finance_ajax_upload_pdf');
+add_action('wp_ajax_harmony_finances_download_pdf', 'harmony_crm_finance_ajax_download_pdf');
+add_action('wp_ajax_harmony_finances_record_payment', 'harmony_crm_finance_record_payment_from_request');
+add_action('wp_ajax_harmony_finances_mark_paid', 'harmony_crm_finance_mark_paid_from_request');
+add_action('wp_ajax_harmony_finances_export_csv', 'harmony_crm_finance_ajax_export_csv');
+add_action('wp_ajax_harmony_finances_list_for_contact', 'harmony_crm_finance_ajax_list_for_contact');
+add_action('wp_ajax_harmony_finances_list_for_organization', 'harmony_crm_finance_ajax_list_for_organization');
+add_action('wp_ajax_harmony_finances_search_contacts', 'harmony_crm_finance_ajax_search_picker_contacts');
+add_action('wp_ajax_harmony_finances_search_organizations', 'harmony_crm_finance_ajax_search_picker_organizations');
+add_action('wp_ajax_harmony_finances_adjust_payment', 'harmony_crm_finance_adjust_payment_from_request');
+add_action('wp_ajax_harmony_finances_delete_payment', 'harmony_crm_finance_delete_payment_from_request');
+add_action('wp_ajax_harmony_finances_mark_unpaid', 'harmony_crm_finance_mark_unpaid_from_request');
+add_action('wp_ajax_harmony_finances_delete_document', 'harmony_crm_finance_delete_document_from_request');

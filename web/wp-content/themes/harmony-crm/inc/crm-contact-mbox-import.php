@@ -410,14 +410,56 @@ function harmony_crm_mbox_create_batch(array $state, int $max_contacts): array
         }
 
         $info = $address_book[$email] ?? ['name' => '', 'hits' => 0];
+        $contact_name = (string) ($info['name'] ?? '');
+        $resolved_stage = $stage;
+        $ai_reason = '';
+        $classification = [];
+
+        if (!empty($state['use_ai_classification']) && function_exists('harmony_crm_openai_resolve_pipeline_stage_for_import')) {
+            $classification = harmony_crm_openai_resolve_pipeline_stage_for_import($email, $contact_name, $stage);
+            $resolved_stage = (string) ($classification['stage'] ?? $stage);
+            if (!empty($classification['via_ai'])) {
+                $stats['ai_classified'] = (int) ($stats['ai_classified'] ?? 0) + 1;
+                $ai_reason = (string) ($classification['reason'] ?? '');
+            } else {
+                $stats['ai_fallback'] = (int) ($stats['ai_fallback'] ?? 0) + 1;
+            }
+            $stages_map = harmony_crm_get_contact_pipeline_stages();
+            $state['last_ai_contact'] = [
+                'email' => $email,
+                'stage' => $resolved_stage,
+                'label' => (string) ($stages_map[$resolved_stage] ?? $resolved_stage),
+                'reason'=> $ai_reason,
+            ];
+        }
+
         $created_id = harmony_crm_create_contact_from_mbox_import([
             'email' => $email,
-            'name'  => (string) ($info['name'] ?? ''),
-            'stage' => $stage,
+            'name'  => $contact_name,
+            'stage' => $resolved_stage,
+            'ai_pipeline_reason' => $ai_reason,
         ]);
 
         if ($created_id > 0) {
             $stats['created']++;
+
+            if (
+                !empty($state['use_ai_classification'])
+                && function_exists('harmony_crm_openai_apply_import_tasks_to_contact')
+            ) {
+                $suggested_tasks = is_array($classification['tasks'] ?? null) ? $classification['tasks'] : [];
+                if ($suggested_tasks !== []) {
+                    $assignee_id = get_current_user_id();
+                    $task_count = harmony_crm_openai_apply_import_tasks_to_contact(
+                        $created_id,
+                        $suggested_tasks,
+                        $assignee_id
+                    );
+                    if ($task_count > 0) {
+                        $stats['ai_tasks_created'] = (int) ($stats['ai_tasks_created'] ?? 0) + $task_count;
+                    }
+                }
+            }
         } else {
             $stats['errors']++;
         }
@@ -499,7 +541,19 @@ function harmony_crm_create_contact_from_mbox_import(array $row): int
     update_post_meta($post_id, '_harmony_stage', $stage);
     update_post_meta($post_id, '_harmony_email', $email);
     update_post_meta($post_id, '_harmony_phone', '');
-    update_post_meta($post_id, '_harmony_notes', __('Contact importé depuis une archive Gmail (.mbox).', 'default'));
+    $notes = __('Contact importé depuis une archive Gmail (.mbox).', 'default');
+    $ai_reason = sanitize_text_field((string) ($row['ai_pipeline_reason'] ?? ''));
+    if ($ai_reason !== '') {
+        $notes .= "\n" . sprintf(
+            /* translators: %s: short AI explanation */
+            __('Colonne suggérée par l’IA : %s', 'default'),
+            $ai_reason
+        );
+    }
+    update_post_meta($post_id, '_harmony_notes', $notes);
+    if ($ai_reason !== '') {
+        update_post_meta($post_id, '_harmony_pipeline_ai_reason', $ai_reason);
+    }
 
     $identity = function_exists('harmony_crm_infer_contact_identity_from_email')
         ? harmony_crm_infer_contact_identity_from_email($email)
@@ -713,15 +767,44 @@ function harmony_crm_mbox_send_import_finished_response(string $import_id, array
         ], 400);
     }
 
+    $message = sprintf(
+        __('%1$d contact(s) créé(s), %2$d déjà présent(s), %3$d adresse(s) sans échange bilatéral ignorée(s). Historique e-mail indexé.', 'default'),
+        (int) ($stats['created'] ?? 0),
+        (int) ($stats['skipped_duplicate'] ?? 0),
+        (int) ($stats['skipped_no_exchange'] ?? 0)
+    );
+    if ((int) ($stats['ai_classified'] ?? 0) > 0) {
+        $message .= ' ' . sprintf(
+            /* translators: 1: AI classifications count, 2: fallback count */
+            __('%1$d contact(s) classé(s) par l’IA, %2$d avec la colonne par défaut.', 'default'),
+            (int) ($stats['ai_classified'] ?? 0),
+            (int) ($stats['ai_fallback'] ?? 0)
+        );
+    }
+    if ((int) ($stats['ai_tasks_created'] ?? 0) > 0) {
+        $message .= ' ' . sprintf(
+            /* translators: %d: tasks count */
+            __('%d tâche(s) de suivi créée(s) depuis les e-mails.', 'default'),
+            (int) ($stats['ai_tasks_created'] ?? 0)
+        );
+    }
+    if ((int) ($stats['created'] ?? 0) === 0 && (int) ($stats['skipped_no_exchange'] ?? 0) > 0) {
+        $owner_hints = harmony_crm_mbox_import_user_emails();
+        $owner_label = $owner_hints !== [] ? implode(', ', $owner_hints) : __('votre compte connecté', 'default');
+        $message .= ' ' . sprintf(
+            /* translators: %s: expected owner email(s) */
+            __(
+                'Aucun contact importé : les fils doivent contenir des messages aller-retour avec l’adresse connectée (%s) ou l’expéditeur principal de l’archive. Régénérez un .mbox de test avec --owner= cette adresse, ou réimportez après correction.',
+                'default'
+            ),
+            $owner_label
+        );
+    }
+
     harmony_crm_send_contacts_board_success([
         'done'     => true,
         'stats'    => $stats,
-        'message'  => sprintf(
-            __('%1$d contact(s) créé(s), %2$d déjà présent(s), %3$d adresse(s) sans échange bilatéral ignorée(s). Historique e-mail indexé.', 'default'),
-            (int) ($stats['created'] ?? 0),
-            (int) ($stats['skipped_duplicate'] ?? 0),
-            (int) ($stats['skipped_no_exchange'] ?? 0)
-        ),
+        'message'  => $message,
         'revision' => harmony_crm_get_board_revision(),
     ]);
 }
@@ -741,13 +824,26 @@ function harmony_crm_mbox_import_progress_message(array $state): string
     }
 
     if ($phase === 'create') {
-        return sprintf(
+        $base = sprintf(
             /* translators: 1: created, 2: duplicates skipped, 3: skipped without bilateral exchange */
             __('Création des contacts (échanges bilatéraux)… %1$d créé(s), %2$d déjà en base, %3$d ignoré(s) sans échange.', 'default'),
             (int) ($stats['created'] ?? 0),
             (int) ($stats['skipped_duplicate'] ?? 0),
             (int) ($stats['skipped_no_exchange'] ?? 0)
         );
+        if ((int) ($stats['ai_classified'] ?? 0) > 0) {
+            $last = is_array($state['last_ai_contact'] ?? null) ? $state['last_ai_contact'] : [];
+            $label = (string) ($last['label'] ?? '');
+            if ($label !== '') {
+                $base .= ' ' . sprintf(
+                    /* translators: %s: pipeline column label */
+                    __('Dernier classement IA : %s.', 'default'),
+                    $label
+                );
+            }
+        }
+
+        return $base;
     }
 
     if ($phase === 'index') {
@@ -789,7 +885,7 @@ function harmony_crm_ajax_import_contacts_mbox(): void
             }
 
             if (($state['phase'] ?? '') === 'create') {
-                $result = harmony_crm_mbox_create_batch($state, HARMONY_CRM_MBOX_CREATE_CONTACTS_PER_BATCH);
+                $result = harmony_crm_mbox_create_batch($state, harmony_crm_mbox_create_contacts_per_batch($state));
                 $state = $result['state'];
                 harmony_crm_mbox_save_import_state($import_id, $state);
             }
@@ -813,7 +909,7 @@ function harmony_crm_ajax_import_contacts_mbox(): void
         }
 
         if ($phase === 'create') {
-            $result = harmony_crm_mbox_create_batch($state, HARMONY_CRM_MBOX_CREATE_CONTACTS_PER_BATCH);
+            $result = harmony_crm_mbox_create_batch($state, harmony_crm_mbox_create_contacts_per_batch($state));
             $state = $result['state'];
             harmony_crm_mbox_save_import_state($import_id, $state);
 
@@ -841,7 +937,7 @@ function harmony_crm_ajax_import_contacts_mbox(): void
             }
 
             if (($state['phase'] ?? '') === 'create') {
-                $result = harmony_crm_mbox_create_batch($state, HARMONY_CRM_MBOX_CREATE_CONTACTS_PER_BATCH);
+                $result = harmony_crm_mbox_create_batch($state, harmony_crm_mbox_create_contacts_per_batch($state));
                 $state = $result['state'];
                 harmony_crm_mbox_save_import_state($import_id, $state);
             }
@@ -891,6 +987,13 @@ function harmony_crm_ajax_import_contacts_mbox(): void
         $stage = harmony_crm_get_first_pipeline_stage_slug();
     }
 
+    $use_ai = isset($_POST['use_ai_classification'])
+        ? filter_var(wp_unslash((string) $_POST['use_ai_classification']), FILTER_VALIDATE_BOOLEAN)
+        : harmony_crm_openai_pipeline_classification_enabled();
+    if (!harmony_crm_openai_api_key()) {
+        $use_ai = false;
+    }
+
     $dir = harmony_crm_mbox_import_upload_dir();
     $import_id = wp_generate_password(16, false, false);
     $target = trailingslashit($dir) . sanitize_file_name($import_id . '.mbox');
@@ -903,8 +1006,9 @@ function harmony_crm_ajax_import_contacts_mbox(): void
 
     $state = [
         'user_id'       => get_current_user_id(),
-        'stage'         => $stage,
-        'path'          => $target,
+        'stage'                 => $stage,
+        'use_ai_classification' => $use_ai,
+        'path'                  => $target,
         'phase'         => 'scan',
         'offset'        => 0,
         'message_phase' => 'headers',

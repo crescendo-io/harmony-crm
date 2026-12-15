@@ -9,6 +9,7 @@ const HARMONY_CRM_TEMPLATE_ORGANIZATIONS = 'page-templates/template-organisation
 const HARMONY_CRM_TEMPLATE_AGENDA = 'page-templates/template-agenda.php';
 const HARMONY_CRM_TEMPLATE_TASKS = 'page-templates/template-taches.php';
 const HARMONY_CRM_TEMPLATE_ACCESS = 'page-templates/template-droits-acces.php';
+const HARMONY_CRM_TEMPLATE_FINANCES = 'page-templates/template-tresorerie.php';
 
 /**
  * Page publiée qui utilise un template de page donné.
@@ -136,6 +137,25 @@ function harmony_crm_get_tasks_page_url(): string
     }
 
     return home_url('/taches/');
+}
+
+/**
+ * URL de la page trésorerie (pilotage financier).
+ */
+function harmony_crm_get_finances_page_url(): string
+{
+    $url = harmony_crm_get_page_url_by_template(HARMONY_CRM_TEMPLATE_FINANCES);
+
+    if ($url !== '') {
+        return $url;
+    }
+
+    $page = get_page_by_path('tresorerie');
+    if ($page instanceof WP_Post && $page->post_status === 'publish') {
+        return (string) get_permalink($page);
+    }
+
+    return home_url('/tresorerie/');
 }
 
 /**

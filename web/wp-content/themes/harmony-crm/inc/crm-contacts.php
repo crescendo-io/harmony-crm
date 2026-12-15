@@ -22,9 +22,11 @@ function harmony_crm_get_default_pipeline_stages(): array
         'nouvelle_demande'   => __('Nouvelle demande', 'default'),
         'echange_en_cours'   => __('Échange en cours', 'default'),
         'creation_devis'     => __('Création de devis', 'default'),
-        'devis_a_relancer'   => __('Devis à relancer', 'default'),
+        'devis_a_relancer'   => __('À relancer', 'default'),
         'negociation'        => __('Négociation', 'default'),
+        'projet_gagne'       => __('Projet gagné', 'default'),
         'facturation'        => __('Facturation', 'default'),
+        'projet_perdu'       => __('Perdu', 'default'),
     ];
 }
 
@@ -856,9 +858,14 @@ function harmony_crm_format_task_for_api(array $task): array
 
     $due_date = $normalized['due_date'];
 
+    $title = $normalized['title'];
+    if (function_exists('harmony_crm_sanitize_mail_derived_label')) {
+        $title = harmony_crm_sanitize_mail_derived_label($title);
+    }
+
     return [
         'id'                => $normalized['id'],
-        'title'             => $normalized['title'],
+        'title'             => $title,
         'due_date'          => $due_date,
         'due_date_display'  => $due_date !== '' ? date_i18n('d/m/Y', strtotime($due_date)) : '',
         'assignee_id'       => $assignee_id,

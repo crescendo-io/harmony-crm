@@ -26,6 +26,7 @@
     "dependencies": {
         "browser-sync": "^3.0.4",
         "browser-sync-webpack-plugin": "^2.4.0",
+        "chart.js": "^4.6.3",
         "conditioner-core": "^2.3.3",
         "copy-webpack-plugin": "^7.0.0",
         "css-loader": "^5.0.1",
@@ -42,6 +43,5 @@
         "terser-webpack-plugin": "^5.4.0",
         "webpack": "^5.106.2",
         "webpack-cli": "^7.0.2"
-    },
-    "devDependencies": {}
+    }
 }

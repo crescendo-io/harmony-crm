@@ -921,6 +921,10 @@ export default function contactsBoard(board) {
     const contactDeleteModal = document.querySelector('[data-contact-delete-modal]');
     const contactTabsRoot = contactDetailModal?.querySelector('[data-contact-tabs]');
     const mailExchangesList = contactDetailModal?.querySelector('[data-contact-mail-exchanges-list]');
+    const contactFinancesStatus = contactDetailModal?.querySelector('[data-contact-finances-status]');
+    const contactFinancesLists = contactDetailModal?.querySelector('[data-contact-finances-lists]');
+    const contactFinancesEmpty = contactDetailModal?.querySelector('[data-contact-finances-empty]');
+    const canViewFinances = Boolean(ParamsData?.can_view_finances);
     const mailExchangesEmpty = contactDetailModal?.querySelector('[data-contact-mail-exchanges-empty]');
     const mailExchangesStatus = contactDetailModal?.querySelector('[data-contact-mail-exchanges-status]');
     const contactHeroName = contactDetailModal?.querySelector('[data-contact-hero-name]');
@@ -962,6 +966,8 @@ export default function contactsBoard(board) {
     let contactFeedbackTimer = null;
     let mailExchangesLoadToken = 0;
     let mailExchangesLoadedForId = '';
+    let contactFinancesLoadToken = 0;
+    let contactFinancesLoadedForId = '';
 
     const customFieldDeleteModal = document.querySelector('[data-contact-custom-field-delete-modal]');
     const customFieldsManageModal = document.querySelector('[data-contact-custom-fields-manage-modal]');
@@ -1295,6 +1301,81 @@ export default function contactsBoard(board) {
         link.href = href;
     };
 
+    const resetContactFinancesPanel = () => {
+        contactFinancesLoadedForId = '';
+        if (contactFinancesLists instanceof HTMLElement) {
+            contactFinancesLists.hidden = true;
+            contactFinancesLists.innerHTML = '';
+        }
+        if (contactFinancesEmpty instanceof HTMLElement) {
+            contactFinancesEmpty.hidden = true;
+        }
+        if (contactFinancesStatus instanceof HTMLElement) {
+            contactFinancesStatus.hidden = true;
+            contactFinancesStatus.textContent = '';
+        }
+    };
+
+    const renderContactFinancesLists = (quotes, invoices) => {
+        if (!(contactFinancesLists instanceof HTMLElement)) {
+            return;
+        }
+        const section = (title, rows, formatter) => {
+            if (!rows.length) {
+                return '';
+            }
+            return `<section class="finances-embed__section"><h4 class="finances-embed__section-title">${title}</h4><ul class="finances-embed__list">${rows.map(formatter).join('')}</ul></section>`;
+        };
+        const qHtml = section('Devis', quotes || [], (d) => `<li><strong>${d.reference}</strong> · ${d.sent_date || '—'} · ${d.amount_ht_label || ''}</li>`);
+        const iHtml = section('Factures', invoices || [], (d) => `<li><strong>${d.reference}</strong> · ${d.issue_date || '—'} · ${d.amount_ttc_label || ''} · ${d.balance_label || ''}</li>`);
+        contactFinancesLists.innerHTML = qHtml + iHtml;
+        const hasDocs = contactFinancesLists.innerHTML !== '';
+        contactFinancesLists.hidden = !hasDocs;
+        if (contactFinancesEmpty instanceof HTMLElement) {
+            contactFinancesEmpty.hidden = hasDocs;
+        }
+    };
+
+    const loadContactFinances = async (contactId) => {
+        if (!canViewFinances) {
+            return;
+        }
+        const id = String(contactId || '').trim();
+        if (id === '' || id.startsWith('demo-')) {
+            resetContactFinancesPanel();
+            if (contactFinancesEmpty instanceof HTMLElement) {
+                contactFinancesEmpty.hidden = false;
+            }
+            return;
+        }
+        if (id === contactFinancesLoadedForId && contactFinancesLists instanceof HTMLElement && contactFinancesLists.innerHTML !== '') {
+            return;
+        }
+        const token = ++contactFinancesLoadToken;
+        if (contactFinancesStatus instanceof HTMLElement) {
+            contactFinancesStatus.hidden = false;
+            contactFinancesStatus.textContent = 'Chargement…';
+        }
+        try {
+            const data = await crmRequest('harmony_finances_list_for_contact', { contact_id: id });
+            if (token !== contactFinancesLoadToken) {
+                return;
+            }
+            contactFinancesLoadedForId = id;
+            if (contactFinancesStatus instanceof HTMLElement) {
+                contactFinancesStatus.hidden = true;
+            }
+            renderContactFinancesLists(data.quotes || [], data.invoices || []);
+        } catch {
+            if (token !== contactFinancesLoadToken) {
+                return;
+            }
+            if (contactFinancesStatus instanceof HTMLElement) {
+                contactFinancesStatus.textContent = 'Impossible de charger les documents.';
+            }
+        }
+    };
+
     const resetMailExchangesPanel = () => {
         mailExchangesLoadedForId = '';
         if (mailExchangesList instanceof HTMLElement) {
@@ -1443,6 +1524,9 @@ export default function contactsBoard(board) {
 
         if (safeId === 'exchanges' && contactHiddenId instanceof HTMLInputElement) {
             loadContactMailExchanges(contactHiddenId.value);
+        }
+        if (safeId === 'finances' && contactHiddenId instanceof HTMLInputElement) {
+            loadContactFinances(contactHiddenId.value);
         }
     };
 
@@ -2023,6 +2107,7 @@ export default function contactsBoard(board) {
         }
         activateContactTab('overview');
         resetMailExchangesPanel();
+        resetContactFinancesPanel();
 
         try {
             const data = await crmRequest('harmony_get_contact', { contact_id: id });
@@ -3631,6 +3716,8 @@ export default function contactsBoard(board) {
         const stageSelect = mboxImportForm.querySelector('[data-contact-mbox-import-stage]');
         const file = fileInput instanceof HTMLInputElement ? fileInput.files?.[0] : null;
         const stage = stageSelect instanceof HTMLSelectElement ? stageSelect.value : '';
+        const useAiInput = mboxImportForm.querySelector('[data-contact-mbox-import-use-ai]');
+        const useAiClassification = useAiInput instanceof HTMLInputElement && useAiInput.checked ? '1' : '0';
 
         if (!(file instanceof File)) {
             setMboxImportFeedback('Choisissez un fichier .mbox.');
@@ -3665,6 +3752,7 @@ export default function contactsBoard(board) {
             let data = await crmRequest('harmony_import_contacts_mbox', {
                 mbox: file,
                 stage,
+                use_ai_classification: useAiClassification,
             });
 
             while (data && data.done === false && typeof data.import_id === 'string' && data.import_id !== '') {

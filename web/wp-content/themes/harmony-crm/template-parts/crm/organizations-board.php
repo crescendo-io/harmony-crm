@@ -6,6 +6,7 @@ $list = harmony_crm_query_organizations('', 1, HARMONY_CRM_ORGANIZATIONS_LIST_PA
 $organizations = is_array($list['items'] ?? null) ? $list['items'] : [];
 $total = (int) ($list['total'] ?? count($organizations));
 $contacts_url = harmony_crm_get_contacts_page_url();
+$can_view_finances = harmony_crm_current_user_can_view('finances');
 ?>
 
 <div
@@ -141,6 +142,11 @@ $contacts_url = harmony_crm_get_contacts_page_url();
             <button type="button" class="contact-tabs__tab" role="tab" aria-selected="false" data-organization-tab="contacts" id="organization-tab-contacts" data-organization-tab-saved-only>
                 <?php esc_html_e('Contacts', 'default'); ?>
             </button>
+            <?php if ($can_view_finances) : ?>
+                <button type="button" class="contact-tabs__tab" role="tab" aria-selected="false" data-organization-tab="finances" id="organization-tab-finances" data-organization-tab-saved-only>
+                    <?php esc_html_e('Devis & factures', 'default'); ?>
+                </button>
+            <?php endif; ?>
             <button type="button" class="contact-tabs__tab" role="tab" aria-selected="false" data-organization-tab="exchanges" id="organization-tab-exchanges" data-organization-tab-saved-only>
                 <?php esc_html_e('Historique des échanges', 'default'); ?>
             </button>
@@ -222,6 +228,20 @@ $contacts_url = harmony_crm_get_contacts_page_url();
                         <ul class="organization-contacts__list" data-organization-contacts-list></ul>
                     </div>
                 </section>
+
+                <?php if ($can_view_finances) : ?>
+                    <section class="contact-tab-panel" role="tabpanel" aria-labelledby="organization-tab-finances" data-organization-tab-panel="finances" hidden>
+                        <div class="finances-embed" data-organization-finances-embed>
+                            <p class="finances-embed__intro"><?php esc_html_e('Devis et factures rattachés à cette organisation.', 'default'); ?></p>
+                            <p class="finances-embed__status" data-organization-finances-status hidden></p>
+                            <div class="finances-embed__lists" data-organization-finances-lists hidden></div>
+                            <p class="finances-embed__empty" data-organization-finances-empty hidden><?php esc_html_e('Aucun document pour cette organisation.', 'default'); ?></p>
+                            <p class="finances-embed__link-wrap">
+                                <a class="crm-modal__btn crm-modal__btn--ghost" href="<?php echo esc_url(harmony_crm_get_finances_page_url()); ?>"><?php esc_html_e('Ouvrir la trésorerie', 'default'); ?></a>
+                            </p>
+                        </div>
+                    </section>
+                <?php endif; ?>
 
                 <section class="contact-tab-panel" role="tabpanel" aria-labelledby="organization-tab-exchanges" data-organization-tab-panel="exchanges" hidden>
                     <div class="contact-mail-exchanges" data-organization-mail-exchanges>

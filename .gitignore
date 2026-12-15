@@ -67,6 +67,7 @@ web/wp-content/blogs.dir/
 web/wp-content/upgrade/
 web/wp-content/wp-cache-config.php
 web/wp-content/uploads/
+web/wp-config.php
 web/wp-content/languages/themes/*-backup-*
 
 # Front
