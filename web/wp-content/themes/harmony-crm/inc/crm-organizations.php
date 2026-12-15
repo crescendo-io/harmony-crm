@@ -135,7 +135,7 @@ function harmony_crm_format_organization_for_list(array $organization): array
         'domain'           => (string) ($organization['domain'] ?? ''),
         'favicon_url'      => (string) ($organization['favicon_url'] ?? ''),
         'updated_at'       => $updated,
-        'date_display'     => $updated !== '' ? date_i18n('d/m/Y', strtotime($updated)) : '',
+        'date_display'     => harmony_crm_format_date_short($updated),
         'initials'         => harmony_crm_get_organization_initials($name),
         'contacts_count'   => $id > 0 ? harmony_crm_count_contacts_linked_to_organization($id) : 0,
         'has_exchange'     => $id > 0 && get_post_meta($id, HARMONY_CRM_ORG_HAS_EXCHANGE_META, true) === '1',
@@ -158,8 +158,6 @@ function harmony_crm_render_organization_table_row(array $organization): void
     $phone = (string) ($organization['phone'] ?? '');
     $website = (string) ($organization['website'] ?? '');
     $website_label = (string) ($organization['website_label'] ?? harmony_crm_organization_list_website_label($website));
-    $sector = (string) ($organization['sector'] ?? '');
-    $city = (string) ($organization['city'] ?? '');
     $contacts_count = (int) ($organization['contacts_count'] ?? 0);
     $has_exchange = !empty($organization['has_exchange']);
     ?>
@@ -219,22 +217,14 @@ function harmony_crm_render_organization_table_row(array $organization): void
             </ul>
         </td>
         <td class="organizations-board__cell organizations-board__cell--location">
-            <?php if ($sector !== '' || $city !== '') : ?>
-                <?php if ($sector !== '') : ?>
-                    <span class="organizations-board__location-line"><?php echo esc_html($sector); ?></span>
-                <?php endif; ?>
-                <?php if ($city !== '') : ?>
-                    <span class="organizations-board__location-line organizations-board__location-line--city"><?php echo esc_html($city); ?></span>
-                <?php endif; ?>
+            <?php if ($has_exchange) : ?>
+                <span class="organizations-board__badge organizations-board__badge--exchange"><?php esc_html_e('Échanges', 'default'); ?></span>
             <?php else : ?>
                 <span class="organizations-board__meta-muted">—</span>
             <?php endif; ?>
         </td>
         <td class="organizations-board__cell organizations-board__cell--stats">
             <span class="organizations-board__contacts-count"><?php echo esc_html((string) $contacts_count); ?></span>
-            <?php if ($has_exchange) : ?>
-                <span class="organizations-board__badge organizations-board__badge--exchange"><?php esc_html_e('Échanges', 'default'); ?></span>
-            <?php endif; ?>
         </td>
         <td class="organizations-board__cell organizations-board__cell--date"><?php echo esc_html((string) ($organization['date_display'] ?? '')); ?></td>
     </tr>
@@ -747,6 +737,37 @@ function harmony_crm_ajax_save_organization(): void
     ]);
 }
 add_action('wp_ajax_harmony_save_organization', 'harmony_crm_ajax_save_organization');
+
+/**
+ * Supprime toutes les organisations et détache les contacts liés.
+ */
+function harmony_crm_delete_all_organizations(): int
+{
+    $ids = get_posts([
+        'post_type'              => HARMONY_CRM_ORGANIZATION_POST_TYPE,
+        'post_status'            => 'any',
+        'posts_per_page'         => -1,
+        'fields'                 => 'ids',
+        'no_found_rows'          => true,
+        'update_post_meta_cache' => false,
+    ]);
+
+    $deleted = 0;
+    foreach ($ids as $post_id) {
+        if (wp_delete_post((int) $post_id, true)) {
+            $deleted++;
+        }
+    }
+
+    global $wpdb;
+    $wpdb->delete($wpdb->postmeta, ['meta_key' => '_harmony_organization_id']);
+
+    if ($deleted > 0) {
+        harmony_crm_bump_board_revision();
+    }
+
+    return $deleted;
+}
 
 function harmony_crm_ajax_delete_organization(): void
 {

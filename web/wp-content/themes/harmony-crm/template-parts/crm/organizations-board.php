@@ -5,6 +5,8 @@ declare(strict_types=1);
 $list = harmony_crm_query_organizations('', 1, HARMONY_CRM_ORGANIZATIONS_LIST_PAGE_SIZE, true);
 $organizations = is_array($list['items'] ?? null) ? $list['items'] : [];
 $total = (int) ($list['total'] ?? count($organizations));
+$list_page = max(1, (int) ($list['page'] ?? 1));
+$list_total_pages = max(1, (int) ($list['total_pages'] ?? 1));
 $contacts_url = harmony_crm_get_contacts_page_url();
 $can_view_finances = harmony_crm_current_user_can_view('finances');
 ?>
@@ -17,6 +19,8 @@ $can_view_finances = harmony_crm_current_user_can_view('finances');
     data-count-singular="<?php echo esc_attr(__('%d organisation', 'default')); ?>"
     data-count-plural="<?php echo esc_attr(__('%d organisations', 'default')); ?>"
     data-contacts-url="<?php echo esc_url($contacts_url); ?>"
+    data-initial-page="<?php echo esc_attr((string) $list_page); ?>"
+    data-total-pages="<?php echo esc_attr((string) $list_total_pages); ?>"
     role="region"
     aria-label="<?php esc_attr_e('Liste des organisations', 'default'); ?>"
 >
@@ -63,7 +67,7 @@ $can_view_finances = harmony_crm_current_user_can_view('finances');
                 <tr>
                     <th scope="col"><?php esc_html_e('Organisation', 'default'); ?></th>
                     <th scope="col"><?php esc_html_e('Coordonnées', 'default'); ?></th>
-                    <th scope="col"><?php esc_html_e('Secteur & ville', 'default'); ?></th>
+                    <th scope="col"><?php esc_html_e('Échanges', 'default'); ?></th>
                     <th scope="col"><?php esc_html_e('Contacts', 'default'); ?></th>
                     <th scope="col"><?php esc_html_e('Mis à jour', 'default'); ?></th>
                 </tr>
@@ -86,7 +90,7 @@ $can_view_finances = harmony_crm_current_user_can_view('finances');
                 <?php endif; ?>
             </tbody>
         </table>
-        <p class="organizations-board__load-more-wrap" data-organizations-load-more-wrap hidden>
+        <p class="organizations-board__load-more-wrap" data-organizations-load-more-wrap<?php echo $list_total_pages > $list_page ? '' : ' hidden'; ?>>
             <button type="button" class="crm-modal__btn crm-modal__btn--ghost" data-organizations-load-more>
                 <?php esc_html_e('Charger plus', 'default'); ?>
             </button>

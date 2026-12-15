@@ -10,7 +10,7 @@ harmony_crm_require_view('dashboard');
 get_header('crm');
 ?>
 
-<main class="crm-page dashboard" id="main">
+<main class="crm-page dashboard-page" id="main">
     <header class="crm-page__header">
         <h1 class="crm-page__title"><?php esc_html_e('Tableau de bord', 'default'); ?></h1>
         <p class="crm-page__subtitle">
@@ -26,7 +26,7 @@ get_header('crm');
     </header>
 
     <div class="crm-page__content">
-        <p><?php esc_html_e('Vue d’ensemble — indicateurs et activité récents à venir.', 'default'); ?></p>
+        <?php get_template_part('template-parts/crm/dashboard-board'); ?>
     </div>
 </main>
 

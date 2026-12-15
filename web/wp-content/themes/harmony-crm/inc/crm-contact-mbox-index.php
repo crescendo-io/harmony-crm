@@ -1371,7 +1371,7 @@ function harmony_crm_mbox_format_thread_for_contact(
 
         $formatted_messages[] = [
             'date'          => $ts > 0 ? gmdate('c', $ts) : '',
-            'date_display'  => $ts > 0 ? date_i18n('d/m/Y H:i', $ts) : '',
+            'date_display'  => $ts > 0 ? harmony_crm_format_datetime_short(gmdate('c', $ts)) : '',
             'from'          => $from,
             'direction'     => $direction,
             'to'            => array_values(array_filter((array) ($message['t'] ?? []))),
@@ -1388,7 +1388,7 @@ function harmony_crm_mbox_format_thread_for_contact(
         'subject'                  => harmony_crm_decode_mime_header_value((string) ($thread['subject'] ?? '')),
         'message_count'            => count($formatted_messages),
         'last_date'                => $last_ts > 0 ? gmdate('c', $last_ts) : '',
-        'last_date_display'        => $last_ts > 0 ? date_i18n('d/m/Y H:i', $last_ts) : '',
+        'last_date_display'        => $last_ts > 0 ? harmony_crm_format_datetime_short(gmdate('c', $last_ts)) : '',
         'conversation_fingerprint' => harmony_crm_mbox_thread_conversation_fingerprint($thread),
         'messages'                 => $formatted_messages,
     ];

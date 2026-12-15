@@ -352,7 +352,7 @@ function harmony_crm_finance_format_document_for_api(array $doc): array
         $doc['payment_state_label'] = harmony_crm_finance_invoice_payment_state_label((string) ($doc['payment_state'] ?? 'unpaid'));
     }
 
-    return $doc;
+    return harmony_crm_append_finance_document_date_displays($doc);
 }
 
 function harmony_crm_finance_get_document(int $post_id): ?array
@@ -708,20 +708,7 @@ function harmony_crm_finance_month_label_fr(string $month_key): string
     if (!preg_match('/^(\d{4})-(\d{2})$/', $month_key, $matches)) {
         return $month_key;
     }
-    $names = [
-        1  => __('janvier', 'default'),
-        2  => __('février', 'default'),
-        3  => __('mars', 'default'),
-        4  => __('avril', 'default'),
-        5  => __('mai', 'default'),
-        6  => __('juin', 'default'),
-        7  => __('juillet', 'default'),
-        8  => __('août', 'default'),
-        9  => __('septembre', 'default'),
-        10 => __('octobre', 'default'),
-        11 => __('novembre', 'default'),
-        12 => __('décembre', 'default'),
-    ];
+    $names = harmony_crm_month_names_fr();
     $month = (int) $matches[2];
     $label = $names[$month] ?? $matches[2];
 
@@ -798,10 +785,19 @@ function harmony_crm_finance_load_all_invoices(): array
     return $docs;
 }
 
-function harmony_crm_finance_build_dashboard(array $period): array
+/**
+ * @param array{preset: string, from: string, to: string, compare: bool, month: string} $period
+ * @param list<array<string, mixed>>|null $quotes
+ * @param list<array<string, mixed>>|null $invoices
+ */
+function harmony_crm_finance_build_dashboard(array $period, ?array $quotes = null, ?array $invoices = null): array
 {
-    $quotes = harmony_crm_finance_load_all_quotes();
-    $invoices = harmony_crm_finance_load_all_invoices();
+    if ($quotes === null) {
+        $quotes = harmony_crm_finance_load_all_quotes();
+    }
+    if ($invoices === null) {
+        $invoices = harmony_crm_finance_load_all_invoices();
+    }
     $from = (string) $period['from'];
     $to = (string) $period['to'];
     $month_filter = (string) $period['month'];
@@ -917,15 +913,10 @@ function harmony_crm_finance_period_label(array $period): string
         return __('Toutes les années', 'default');
     }
     if ($from !== '' && $to !== '') {
-        return sprintf(
-            /* translators: 1: from date 2: to date */
-            __('%1$s → %2$s', 'default'),
-            $from,
-            $to
-        );
+        return harmony_crm_format_period_range($from, $to);
     }
 
-    return $from !== '' ? $from : $to;
+    return harmony_crm_format_date_short($from !== '' ? $from : $to);
 }
 
 function harmony_crm_finance_filter_documents(array $docs, string $type): array
@@ -1651,18 +1642,86 @@ function harmony_crm_finance_delete_demo_seed(): int
 }
 
 /**
+ * Supprime tous les devis et factures (toutes sources).
+ */
+function harmony_crm_finance_delete_all_documents(): int
+{
+    $ids = get_posts([
+        'post_type'              => [HARMONY_CRM_QUOTE_POST_TYPE, HARMONY_CRM_INVOICE_POST_TYPE],
+        'post_status'            => 'any',
+        'posts_per_page'         => -1,
+        'fields'                 => 'ids',
+        'no_found_rows'          => true,
+        'update_post_meta_cache' => false,
+    ]);
+    $deleted = 0;
+    foreach ($ids as $post_id) {
+        if (wp_delete_post((int) $post_id, true)) {
+            $deleted++;
+        }
+    }
+
+    return $deleted;
+}
+
+/**
+ * @return list<string> Clés YYYY-MM sur les $months derniers mois calendaires (du plus ancien au plus récent).
+ */
+function harmony_crm_finance_seed_rolling_month_keys(int $months = 12): array
+{
+    $months = max(1, $months);
+    $anchor = new DateTimeImmutable('first day of this month', wp_timezone());
+    $keys = [];
+    for ($i = $months - 1; $i >= 0; $i--) {
+        $keys[] = $anchor->modify(sprintf('-%d months', $i))->format('Y-m');
+    }
+
+    return $keys;
+}
+
+function harmony_crm_finance_random_date_in_month(string $year_month): string
+{
+    if (!preg_match('/^(\d{4})-(\d{2})$/', $year_month, $matches)) {
+        return gmdate('Y-m-d');
+    }
+    $year = (int) $matches[1];
+    $month = (int) $matches[2];
+    $first = new DateTimeImmutable(sprintf('%04d-%02d-01', $year, $month), wp_timezone());
+    $last_day = (int) $first->format('t');
+    $day = wp_rand(1, max(1, $last_day));
+
+    return $first->setDate($year, $month, $day)->format('Y-m-d');
+}
+
+function harmony_crm_finance_random_date_between(string $from_ymd, string $to_ymd): string
+{
+    $from_ts = strtotime($from_ymd);
+    $to_ts = strtotime($to_ymd);
+    if ($from_ts === false || $to_ts === false || $to_ts <= $from_ts) {
+        return $from_ymd;
+    }
+
+    return gmdate('Y-m-d', wp_rand($from_ts, $to_ts));
+}
+
+/**
  * @return array{quotes: int, invoices: int, contacts_used: int}
  */
-function harmony_crm_finance_seed_demo(int $quote_count = 30, int $invoice_count = 25, bool $replace = false): array
-{
+function harmony_crm_finance_seed_demo(
+    int $quote_count = 54,
+    int $invoice_count = 48,
+    bool $replace = false,
+    int $months = 12,
+): array {
     if (function_exists('set_time_limit')) {
         set_time_limit(0);
     }
     $quote_count = max(0, $quote_count);
     $invoice_count = max(0, $invoice_count);
+    $months = max(1, min(36, $months));
 
     if ($replace) {
-        harmony_crm_finance_delete_demo_seed();
+        harmony_crm_finance_delete_all_documents();
     }
 
     $contact_ids = get_posts([
@@ -1697,29 +1756,25 @@ function harmony_crm_finance_seed_demo(int $quote_count = 30, int $invoice_count
         'Utile & Fils', 'Vecteur 8', 'West Park Hôtel', 'Xenon Labs', 'Yacht Services',
         'Zénith Avocats', 'Agora Formation', 'Bâtisseurs Unis', 'Côté Saveurs', 'Delta Industrie',
     ];
-    $quote_statuses = ['sent', 'sent', 'sent', 'accepted', 'accepted', 'refused', 'expired', 'draft'];
-    $month_slots = [
-        '2024-01', '2024-03', '2024-05', '2024-07', '2024-09', '2024-11',
-        '2025-02', '2025-04', '2025-06', '2025-08', '2025-10', '2025-12',
-        '2026-01', '2026-02', '2026-03', '2026-04', '2026-06', '2026-07',
-        '2026-08', '2026-09', '2026-10', '2026-11', '2026-12',
-    ];
+    $quote_statuses = ['sent', 'sent', 'sent', 'sent', 'accepted', 'accepted', 'refused', 'expired', 'draft'];
+    $month_slots = harmony_crm_finance_seed_rolling_month_keys($months);
+    $notes = __('Jeu de données réaliste (12 mois glissants).', 'default');
 
     wp_suspend_cache_addition(true);
     $quotes_created = 0;
-    $quote_ids_by_index = [];
+    $quote_ids_by_month = [];
 
     for ($i = 1; $i <= $quote_count; $i++) {
         $slot = $month_slots[($i - 1) % count($month_slots)];
-        $day = (($i * 3) % 26) + 1;
-        $issue_date = sprintf('%s-%02d', $slot, $day);
+        $issue_date = harmony_crm_finance_random_date_in_month($slot);
         $status = $quote_statuses[$i % count($quote_statuses)];
         $sent_date = $status === 'draft' ? '' : $issue_date;
         $client = $client_names[($i - 1) % count($client_names)];
         $contact_id = $contact_ids !== [] ? (int) $contact_ids[($i - 1) % count($contact_ids)] : 0;
-        $ht_cents = (int) (wp_rand(350, 420) * 10000);
+        $ht_cents = wp_rand(800, 12000) * 100;
         $ttc_cents = (int) round($ht_cents * 1.2);
-        $reference = sprintf('DEMO-DEV-%s-%03d', str_replace('-', '', $slot), $i);
+        $seq = isset($quote_ids_by_month[$slot]) ? count($quote_ids_by_month[$slot]) + 1 : 1;
+        $reference = sprintf('DEV-%s-%02d', str_replace('-', '', $slot), $seq);
 
         $id = (int) wp_insert_post([
             'post_type'   => HARMONY_CRM_QUOTE_POST_TYPE,
@@ -1741,38 +1796,37 @@ function harmony_crm_finance_seed_demo(int $quote_count = 30, int $invoice_count
         update_post_meta($id, '_harmony_quote_status', $status);
         update_post_meta($id, '_harmony_contact_id', $contact_id);
         update_post_meta($id, '_harmony_organization_id', 0);
-        update_post_meta($id, '_harmony_dossier', 'Démo finances ' . $slot);
-        update_post_meta($id, '_harmony_notes', 'Jeu de données fictif (seed demo).');
+        update_post_meta($id, '_harmony_dossier', 'Devis ' . $slot);
+        update_post_meta($id, '_harmony_notes', $notes);
         harmony_crm_finance_append_history($id, 'quote_created');
-        $quote_ids_by_index[$i] = $id;
+        $quote_ids_by_month[$slot] ??= [];
+        $quote_ids_by_month[$slot][] = $id;
         $quotes_created++;
     }
 
     $invoice_payment_plan = [
-        'paid', 'paid', 'paid', 'paid', 'paid', 'paid', 'paid', 'paid',
-        'partial', 'partial', 'partial', 'partial', 'partial',
-        'unpaid', 'unpaid', 'unpaid', 'unpaid', 'unpaid', 'unpaid', 'unpaid',
-        'overdue', 'overdue', 'overdue', 'overdue', 'overdue',
-    ];
-    $invoice_slots = [
-        '2024-02', '2024-04', '2024-06', '2024-08', '2024-10', '2024-12',
-        '2025-01', '2025-03', '2025-05', '2025-07', '2025-09', '2025-11',
-        '2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06',
-        '2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12', '2025-12',
+        'paid', 'paid', 'paid', 'paid', 'paid', 'paid', 'paid',
+        'partial', 'partial', 'partial',
+        'unpaid', 'unpaid', 'unpaid',
+        'overdue', 'overdue',
     ];
     $today = gmdate('Y-m-d');
     $invoices_created = 0;
+    $invoice_seq_by_month = [];
 
     for ($i = 1; $i <= $invoice_count; $i++) {
-        $slot = $invoice_slots[($i - 1) % count($invoice_slots)];
-        $day = (($i * 5) % 27) + 1;
-        $issue_date = sprintf('%s-%02d', $slot, $day);
+        $slot = $month_slots[($i - 1) % count($month_slots)];
+        $issue_date = harmony_crm_finance_random_date_in_month($slot);
         $client = $client_names[($i + 7) % count($client_names)];
         $contact_id = $contact_ids !== [] ? (int) $contact_ids[($i + 3) % count($contact_ids)] : 0;
-        $ht_cents = (int) (wp_rand(420, 900) * 10000);
+        $ht_cents = wp_rand(1200, 18000) * 100;
         $ttc_cents = (int) round($ht_cents * 1.2);
-        $reference = sprintf('DEMO-FAC-%s-%03d', str_replace('-', '', $slot), $i);
-        $quote_id = isset($quote_ids_by_index[$i]) && wp_rand(0, 1) === 1 ? (int) $quote_ids_by_index[$i] : 0;
+        $invoice_seq_by_month[$slot] = ($invoice_seq_by_month[$slot] ?? 0) + 1;
+        $reference = sprintf('FAC-%s-%02d', str_replace('-', '', $slot), $invoice_seq_by_month[$slot]);
+        $month_quotes = $quote_ids_by_month[$slot] ?? [];
+        $quote_id = $month_quotes !== [] && wp_rand(0, 2) !== 0
+            ? (int) $month_quotes[array_rand($month_quotes)]
+            : 0;
 
         $id = (int) wp_insert_post([
             'post_type'   => HARMONY_CRM_INVOICE_POST_TYPE,
@@ -1785,13 +1839,23 @@ function harmony_crm_finance_seed_demo(int $quote_count = 30, int $invoice_count
 
         $plan = $invoice_payment_plan[($i - 1) % count($invoice_payment_plan)];
         $due_date = date('Y-m-d', strtotime($issue_date . ' +30 days'));
+        if ($issue_date >= $today) {
+            $plan = wp_rand(0, 1) === 1 ? 'unpaid' : 'draft_unpaid';
+        }
         if ($plan === 'overdue') {
-            $due_date = date('Y-m-d', strtotime($today . ' -' . wp_rand(15, 90) . ' days'));
-            if ($due_date >= $issue_date) {
-                $due_date = date('Y-m-d', strtotime($issue_date . ' +15 days'));
+            $due_date = harmony_crm_finance_random_date_between(
+                date('Y-m-d', strtotime($issue_date . ' +10 days')),
+                date('Y-m-d', strtotime($today . ' -1 day')),
+            );
+            if ($due_date >= $today) {
+                $due_date = date('Y-m-d', strtotime($today . ' -7 days'));
             }
-        } elseif ($plan === 'paid' || $plan === 'partial') {
-            $due_date = date('Y-m-d', strtotime($issue_date . ' +45 days'));
+        } elseif ($plan === 'unpaid' || $plan === 'draft_unpaid') {
+            $due_date = harmony_crm_finance_random_date_between(
+                $today,
+                date('Y-m-d', strtotime($today . ' +45 days')),
+            );
+            $plan = 'unpaid';
         }
 
         update_post_meta($id, HARMONY_CRM_FINANCE_DEMO_SEED_META, '1');
@@ -1804,30 +1868,44 @@ function harmony_crm_finance_seed_demo(int $quote_count = 30, int $invoice_count
         update_post_meta($id, '_harmony_contact_id', $contact_id);
         update_post_meta($id, '_harmony_organization_id', 0);
         update_post_meta($id, '_harmony_quote_id', $quote_id);
-        update_post_meta($id, '_harmony_dossier', 'Démo finances ' . $slot);
-        update_post_meta($id, '_harmony_notes', 'Jeu de données fictif (seed demo).');
+        update_post_meta($id, '_harmony_dossier', 'Facture ' . $slot);
+        update_post_meta($id, '_harmony_notes', $notes);
         harmony_crm_finance_append_history($id, 'invoice_created');
 
         $payments = [];
+        $pay_cap = $today < $due_date ? $today : $due_date;
         if ($plan === 'paid') {
-            $pay_date = date('Y-m-d', strtotime($issue_date . ' +' . wp_rand(10, 40) . ' days'));
+            $pay_from = date('Y-m-d', strtotime($issue_date . ' +5 days'));
+            $pay_to = date('Y-m-d', strtotime($issue_date . ' +45 days'));
+            if ($pay_to > $today) {
+                $pay_to = $today;
+            }
+            if ($pay_from > $pay_to) {
+                $pay_from = $issue_date;
+            }
+            $pay_date = harmony_crm_finance_random_date_between($pay_from, $pay_to);
             $payments[] = [
                 'id'            => wp_generate_password(10, false, false),
                 'received_date' => $pay_date,
                 'amount_cents'  => $ttc_cents,
                 'method'        => 'virement',
-                'reference'     => 'DEMO-PAY-' . $i,
+                'reference'     => 'VIR-' . $reference,
                 'created_at'    => gmdate('c'),
             ];
         } elseif ($plan === 'partial') {
-            $first = (int) round($ttc_cents * (wp_rand(35, 65) / 100));
-            $pay_date = date('Y-m-d', strtotime($issue_date . ' +' . wp_rand(8, 35) . ' days'));
+            $first = (int) round($ttc_cents * (wp_rand(40, 70) / 100));
+            $pay_from = date('Y-m-d', strtotime($issue_date . ' +5 days'));
+            $pay_to = $pay_cap;
+            if ($pay_from > $pay_to) {
+                $pay_from = $issue_date;
+            }
+            $pay_date = harmony_crm_finance_random_date_between($pay_from, $pay_to);
             $payments[] = [
                 'id'            => wp_generate_password(10, false, false),
                 'received_date' => $pay_date,
                 'amount_cents'  => $first,
                 'method'        => 'carte',
-                'reference'     => 'DEMO-ACOMPTE-' . $i,
+                'reference'     => 'ACOMPTE-' . $reference,
                 'created_at'    => gmdate('c'),
             ];
         }
@@ -1841,27 +1919,38 @@ function harmony_crm_finance_seed_demo(int $quote_count = 30, int $invoice_count
 
     wp_suspend_cache_addition(false);
 
+    if (function_exists('harmony_crm_bump_board_revision')) {
+        harmony_crm_bump_board_revision();
+    }
+
     return [
         'quotes'         => $quotes_created,
         'invoices'       => $invoices_created,
         'contacts_used'  => count($contact_ids),
+        'months'         => count($month_slots),
+        'from_month'     => $month_slots[0] ?? '',
+        'to_month'       => $month_slots[array_key_last($month_slots)] ?? '',
     ];
 }
 
 if (defined('WP_CLI') && WP_CLI && class_exists('WP_CLI')) {
     \WP_CLI::add_command('harmony seed-finances-demo', static function (array $args, array $assoc_args): void {
-        $quotes = isset($assoc_args['quotes']) ? (int) $assoc_args['quotes'] : 30;
-        $invoices = isset($assoc_args['invoices']) ? (int) $assoc_args['invoices'] : 25;
+        $quotes = isset($assoc_args['quotes']) ? (int) $assoc_args['quotes'] : 54;
+        $invoices = isset($assoc_args['invoices']) ? (int) $assoc_args['invoices'] : 48;
+        $months = isset($assoc_args['months']) ? (int) $assoc_args['months'] : 12;
         $replace = !empty($assoc_args['replace']);
-        $result = harmony_crm_finance_seed_demo($quotes, $invoices, $replace);
+        $result = harmony_crm_finance_seed_demo($quotes, $invoices, $replace, $months);
         \WP_CLI::success(sprintf(
-            '%d devis et %d factures fictifs créés (%d contacts utilisés).',
+            '%d devis et %d factures créés sur %d mois (%d contacts).',
             $result['quotes'],
             $result['invoices'],
+            $result['months'] ?? $months,
             $result['contacts_used'],
         ));
-        \WP_CLI::log('Références préfixées DEMO-DEV- / DEMO-FAC- — périodes 2024–2026.');
-        \WP_CLI::log('Suppression : wp harmony seed-finances-demo --replace');
+        if (!empty($result['from_month']) && !empty($result['to_month'])) {
+            \WP_CLI::log(sprintf('Période couverte : %s → %s.', $result['from_month'], $result['to_month']));
+        }
+        \WP_CLI::log('Réimport complet : wp harmony seed-finances-demo --replace');
     });
 
     \WP_CLI::add_command('harmony test-finances', static function (): void {

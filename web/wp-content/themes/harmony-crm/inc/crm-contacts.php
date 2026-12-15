@@ -12,6 +12,201 @@ const HARMONY_CRM_BOARD_COLUMN_PAGE_SIZE = 40;
 const HARMONY_CRM_BOARD_LAZY_SYNC_THRESHOLD = 150;
 
 /**
+ * Marque une requête contacts pour tri pipeline : dernière activité (création ou modification) en premier.
+ *
+ * @param array<string, mixed> $args
+ * @return array<string, mixed>
+ */
+function harmony_crm_contact_board_query_args(array $args): array
+{
+    $args['harmony_crm_board_activity_order'] = true;
+
+    return $args;
+}
+
+function harmony_crm_contact_board_posts_orderby(string $orderby, WP_Query $query): string
+{
+    if (!$query->get('harmony_crm_board_activity_order')) {
+        return $orderby;
+    }
+
+    global $wpdb;
+
+    return "GREATEST({$wpdb->posts}.post_date_gmt, {$wpdb->posts}.post_modified_gmt) DESC, {$wpdb->posts}.ID DESC";
+}
+add_filter('posts_orderby', 'harmony_crm_contact_board_posts_orderby', 10, 2);
+
+/**
+ * @param array<int, array<string, mixed>> $contacts
+ * @return array<int, array<string, mixed>>
+ */
+function harmony_crm_sort_contacts_by_activity_desc(array $contacts): array
+{
+    usort($contacts, static function (array $a, array $b): int {
+        $left = (string) ($a['updated_at'] ?? '');
+        $right = (string) ($b['updated_at'] ?? '');
+        $cmp = strcmp($right, $left);
+        if ($cmp !== 0) {
+            return $cmp;
+        }
+        $id_a = (string) ($a['id'] ?? '');
+        $id_b = (string) ($b['id'] ?? '');
+        if (is_numeric($id_a) && is_numeric($id_b)) {
+            return (int) $id_b <=> (int) $id_a;
+        }
+
+        return strcmp($id_b, $id_a);
+    });
+
+    return $contacts;
+}
+
+function harmony_crm_contact_activity_date_ymd(WP_Post $post): string
+{
+    $modified = get_post_modified_time('U', true, $post);
+    $created = get_post_time('U', true, $post);
+    $ts = max((int) $modified, (int) $created);
+
+    return $ts > 0 ? gmdate('Y-m-d', $ts) : '';
+}
+
+function harmony_crm_dashboard_pipeline_stage_index(string $slug, array $stages): int
+{
+    $index = 0;
+    foreach (array_keys($stages) as $stage_slug) {
+        if ((string) $stage_slug === $slug) {
+            return $index;
+        }
+        $index++;
+    }
+
+    return 0;
+}
+
+/**
+ * @param array<string, mixed> $contact
+ * @param array<string, string> $stages
+ * @return array<string, mixed>
+ */
+function harmony_crm_format_dashboard_recent_contact(array $contact, array $stages): array
+{
+    $board = harmony_crm_format_contact_for_board($contact);
+    $activity = (string) ($contact['updated_at'] ?? '');
+    $stage = (string) ($board['stage'] ?? harmony_crm_get_first_pipeline_stage_slug());
+
+    $date_display = harmony_crm_format_date_short($activity !== '' ? $activity : 'now');
+    $company = trim((string) ($board['company'] ?? ''));
+    $job_title = trim((string) ($contact['job_title'] ?? ''));
+
+    return [
+        'id'              => (string) ($board['id'] ?? ''),
+        'name'            => (string) ($board['name'] ?? ''),
+        'company'         => $company,
+        'job_title'       => $job_title,
+        'subtitle'        => trim(implode(' · ', array_filter([$company, $job_title]))),
+        'email'           => (string) ($board['email'] ?? ''),
+        'phone'           => (string) ($board['phone'] ?? ''),
+        'stage'           => $stage,
+        'stage_label'     => (string) ($board['stage_label'] ?? ($stages[$stage] ?? $stage)),
+        'stage_index'     => harmony_crm_dashboard_pipeline_stage_index($stage, $stages),
+        'priority'        => (string) ($board['priority'] ?? 'medium'),
+        'priority_label'  => (string) ($board['priority_label'] ?? ''),
+        'deal_value'      => trim((string) ($contact['deal_value'] ?? '')),
+        'initials'        => (string) ($board['initials'] ?? ''),
+        'date_display'    => $date_display,
+        'activity_ymd'    => $activity,
+        'activity_label'  => sprintf(
+            /* translators: %s: formatted date */
+            __('Activité · %s', 'default'),
+            $date_display
+        ),
+    ];
+}
+
+/**
+ * @return array{total: int, pipeline: list<array{slug: string, label: string, count: int, index: int}>, recent_contacts: list<array<string, mixed>>}
+ */
+function harmony_crm_build_dashboard_commercial_payload(int $recent_limit = 6): array
+{
+    $stages = harmony_crm_get_contact_pipeline_stages();
+    $counts = harmony_crm_get_stage_contact_counts();
+    $pipeline = [];
+    $index = 0;
+    $total = array_sum($counts);
+    foreach ($stages as $slug => $label) {
+        $count = (int) ($counts[$slug] ?? 0);
+        $pipeline[] = [
+            'slug'    => (string) $slug,
+            'label'   => (string) $label,
+            'count'   => $count,
+            'index'   => $index,
+            'percent' => $total > 0 ? (int) round(($count / $total) * 100) : 0,
+        ];
+        $index++;
+    }
+
+    return [
+        'total'           => $total,
+        'pipeline'        => $pipeline,
+        'recent_contacts' => harmony_crm_query_recent_contacts_for_dashboard($recent_limit),
+    ];
+}
+
+/**
+ * Derniers contacts enregistrés ou modifiés (tableau de bord).
+ *
+ * @return list<array{id: string, name: string, company: string, stage_label: string, date_display: string}>
+ */
+function harmony_crm_query_recent_contacts_for_dashboard(int $limit = 8): array
+{
+    $limit = max(1, min(20, $limit));
+    $stages = harmony_crm_get_contact_pipeline_stages();
+
+    if (harmony_crm_board_uses_demo_contacts()) {
+        $rows = [];
+        foreach (harmony_crm_sort_contacts_by_activity_desc(harmony_crm_get_demo_contacts()) as $contact) {
+            if (count($rows) >= $limit) {
+                break;
+            }
+            $contact_id = (string) ($contact['id'] ?? '');
+            if ($contact_id === '' || !harmony_crm_contact_visible_for_data_scope($contact_id)) {
+                continue;
+            }
+            $rows[] = harmony_crm_format_dashboard_recent_contact($contact, $stages);
+        }
+
+        return $rows;
+    }
+
+    $pool = max($limit * 4, 32);
+    $posts = get_posts(harmony_crm_contact_board_query_args([
+        'post_type'              => HARMONY_CRM_CONTACT_POST_TYPE,
+        'post_status'            => 'publish',
+        'posts_per_page'         => $pool,
+        'update_post_meta_cache' => true,
+        'update_post_term_cache' => false,
+    ]));
+
+    $rows = [];
+    foreach ($posts as $post) {
+        if (!$post instanceof WP_Post) {
+            continue;
+        }
+        if (!harmony_crm_contact_visible_for_data_scope((string) $post->ID)) {
+            continue;
+        }
+        $contact = harmony_crm_map_post_to_contact($post);
+        $contact['updated_at'] = harmony_crm_contact_activity_date_ymd($post);
+        $rows[] = harmony_crm_format_dashboard_recent_contact($contact, $stages);
+        if (count($rows) >= $limit) {
+            break;
+        }
+    }
+
+    return $rows;
+}
+
+/**
  * Colonnes par défaut du pipeline contacts.
  *
  * @return array<string, string> slug => label
@@ -765,10 +960,15 @@ function harmony_crm_repair_unicode_escape_text(string $text): string
             }
 
             if (function_exists('mb_chr')) {
-                return mb_chr($code, 'UTF-8');
+                $chr = mb_chr($code, 'UTF-8');
+                if (is_string($chr) && $chr !== '') {
+                    return $chr;
+                }
             }
 
-            return html_entity_decode(sprintf('&#x%s;', $matches[1]), ENT_QUOTES, 'UTF-8');
+            $entity = html_entity_decode(sprintf('&#x%s;', $matches[1]), ENT_QUOTES, 'UTF-8');
+
+            return is_string($entity) ? $entity : $matches[0];
         },
         $text
     );
@@ -867,7 +1067,7 @@ function harmony_crm_format_task_for_api(array $task): array
         'id'                => $normalized['id'],
         'title'             => $title,
         'due_date'          => $due_date,
-        'due_date_display'  => $due_date !== '' ? date_i18n('d/m/Y', strtotime($due_date)) : '',
+        'due_date_display'  => harmony_crm_format_date_short($due_date),
         'assignee_id'       => $assignee_id,
         'assignee_name'     => $assignee_name,
         'done'              => $normalized['done'],
@@ -1192,7 +1392,7 @@ function harmony_crm_format_contact_detail(array $contact): array
 
     $nextDate = (string) $formatted['next_action_date'];
     $formatted['next_action_date_display'] = $nextDate !== ''
-        ? date_i18n('d/m/Y', strtotime($nextDate))
+        ? harmony_crm_format_date_short($nextDate)
         : '';
 
     $addressParts = array_filter([
@@ -1264,7 +1464,7 @@ function harmony_crm_format_contact_for_board(array $contact): array
         'phone'           => (string) ($contact['phone'] ?? ''),
         'notes'           => (string) ($contact['notes'] ?? ''),
         'updated_at'      => (string) ($contact['updated_at'] ?? ''),
-        'date_display'    => date_i18n('d/m/Y', strtotime((string) ($contact['updated_at'] ?? 'now'))),
+        'date_display'    => harmony_crm_format_date_short((string) ($contact['updated_at'] ?? 'now')),
         'initials'        => harmony_crm_get_contact_initials($name),
         'stage_label'     => $stages[$stage] ?? $stage,
         'priority'        => $priority,
@@ -1475,6 +1675,321 @@ function harmony_crm_seed_contacts_until(int $target_count): int
     return harmony_crm_seed_contacts($target_count - $current, false);
 }
 
+/**
+ * @return array<string, true>
+ */
+function harmony_crm_seed_contacts_collect_emails(): array
+{
+    $emails = [];
+    $posts = get_posts([
+        'post_type'              => HARMONY_CRM_CONTACT_POST_TYPE,
+        'post_status'            => 'any',
+        'posts_per_page'         => -1,
+        'fields'                 => 'ids',
+        'no_found_rows'          => true,
+        'update_post_meta_cache' => true,
+    ]);
+    foreach ($posts as $post_id) {
+        $email = strtolower(trim((string) get_post_meta((int) $post_id, '_harmony_email', true)));
+        if ($email !== '') {
+            $emails[$email] = true;
+        }
+    }
+
+    return $emails;
+}
+
+/**
+ * @param array<string, mixed> $persona
+ * @param array<string, true> $used_emails
+ */
+function harmony_crm_seed_contacts_unique_email(array $persona, array $used_emails): string
+{
+    $base = sanitize_title((string) ($persona['email_local'] ?? 'contact'));
+    $domain = (string) ($persona['email_domain'] ?? 'exemple.fr');
+    $email = strtolower($base . '@' . $domain);
+    $suffix = 2;
+    while (isset($used_emails[$email])) {
+        $email = strtolower($base . '.' . $suffix . '@' . $domain);
+        $suffix++;
+    }
+
+    return sanitize_email($email);
+}
+
+/**
+ * Entreprises avec plusieurs contacts (même société, e-mails sur le même domaine).
+ *
+ * @return list<array{
+ *     company: string,
+ *     city: string,
+ *     postal_code: string,
+ *     industry: string,
+ *     email_domain: string,
+ *     people: list<array{name: string, job_title: string, email_local: string, deal_value?: string, notes?: string}>
+ * }>
+ */
+function harmony_crm_seed_contacts_company_groups(): array
+{
+    return [
+        [
+            'company' => 'Meunier Software', 'city' => 'Lyon', 'postal_code' => '69003', 'industry' => 'SaaS', 'email_domain' => 'meunier-software.fr',
+            'people' => [
+                ['name' => 'Raphaël Meunier', 'job_title' => 'Fondateur & CEO', 'email_local' => 'raphael.meunier', 'deal_value' => '24 900 €'],
+                ['name' => 'Laura Vidal', 'job_title' => 'Directrice commerciale', 'email_local' => 'laura.vidal', 'deal_value' => '24 900 €', 'notes' => 'Interlocutrice principale sur le contrat SaaS.'],
+                ['name' => 'Kevin Tran', 'job_title' => 'Lead développeur', 'email_local' => 'k.tran', 'deal_value' => '24 900 €'],
+            ],
+        ],
+        [
+            'company' => 'Marchand Logistique', 'city' => 'Le Havre', 'postal_code' => '76600', 'industry' => 'Logistique', 'email_domain' => 'marchand-logistique.fr',
+            'people' => [
+                ['name' => 'Lucas Marchand', 'job_title' => 'Directeur général', 'email_local' => 'l.marchand', 'deal_value' => '28 000 €'],
+                ['name' => 'Émilie Girard', 'job_title' => 'Responsable exploitation', 'email_local' => 'e.girard', 'deal_value' => '28 000 €'],
+                ['name' => 'Samir Bouhafs', 'job_title' => 'Responsable achats transport', 'email_local' => 's.bouhafs', 'deal_value' => '28 000 €'],
+            ],
+        ],
+        [
+            'company' => 'Henry Diagnostics', 'city' => 'Nancy', 'postal_code' => '54000', 'industry' => 'Laboratoire', 'email_domain' => 'henry-diagnostics.fr',
+            'people' => [
+                ['name' => 'Jérôme Henry', 'job_title' => 'Directeur qualité', 'email_local' => 'jerome.henry', 'deal_value' => '23 700 €'],
+                ['name' => 'Dr. Amélie Coste', 'job_title' => 'Biologiste médicale', 'email_local' => 'a.coste', 'deal_value' => '23 700 €'],
+            ],
+        ],
+        [
+            'company' => 'Lambert BTP', 'city' => 'Clermont-Ferrand', 'postal_code' => '63000', 'industry' => 'BTP', 'email_domain' => 'lambert-btp.fr',
+            'people' => [
+                ['name' => 'Benoît Lambert', 'job_title' => 'Conducteur de travaux', 'email_local' => 'benoit', 'deal_value' => '32 500 €'],
+                ['name' => 'Nora El Amrani', 'job_title' => 'Cheffe de chantier', 'email_local' => 'n.elamrani', 'deal_value' => '32 500 €'],
+                ['name' => 'Florian Petit', 'job_title' => 'Chargé d’affaires', 'email_local' => 'f.petit', 'deal_value' => '32 500 €'],
+            ],
+        ],
+        [
+            'company' => 'Roux Cybersécurité', 'city' => 'Paris', 'postal_code' => '75017', 'industry' => 'Cybersécurité', 'email_domain' => 'roux-cyber.fr',
+            'people' => [
+                ['name' => 'Damien Roux', 'job_title' => 'Consultant RSSI', 'email_local' => 'damien.roux', 'deal_value' => '27 800 €'],
+                ['name' => 'Salomé Blanc', 'job_title' => 'Analyste SOC', 'email_local' => 's.blanc', 'deal_value' => '27 800 €'],
+            ],
+        ],
+        [
+            'company' => 'Atelier Mercier Architecture', 'city' => 'Lyon', 'postal_code' => '69002', 'industry' => 'Architecture', 'email_domain' => 'atelier-mercier.fr',
+            'people' => [
+                ['name' => 'Sophie Mercier', 'job_title' => 'Directrice de projet', 'email_local' => 's.mercier', 'deal_value' => '18 500 €', 'notes' => 'Extension de bureaux — relance après visite.'],
+                ['name' => 'Thomas Mercier', 'job_title' => 'Architecte DPLG', 'email_local' => 'thomas.mercier', 'deal_value' => '18 500 €'],
+            ],
+        ],
+        [
+            'company' => 'Cabinet Faure Avocats', 'city' => 'Montpellier', 'postal_code' => '34000', 'industry' => 'Juridique', 'email_domain' => 'faure-avocats.fr',
+            'people' => [
+                ['name' => 'Isabelle Faure', 'job_title' => 'Associée', 'email_local' => 'i.faure', 'deal_value' => '19 900 €'],
+                ['name' => 'Marc-Olivier Faure', 'job_title' => 'Avocat droit des affaires', 'email_local' => 'm.faure', 'deal_value' => '19 900 €'],
+                ['name' => 'Juliette Sornin', 'job_title' => 'Collaboratrice', 'email_local' => 'j.sornin', 'deal_value' => '19 900 €'],
+            ],
+        ],
+        [
+            'company' => 'Ouali Digital', 'city' => 'Paris', 'postal_code' => '75010', 'industry' => 'Marketing digital', 'email_domain' => 'ouali-digital.fr',
+            'people' => [
+                ['name' => 'Karim Ouali', 'job_title' => 'CEO', 'email_local' => 'karim', 'deal_value' => '15 600 €'],
+                ['name' => 'Léa Hamdi', 'job_title' => 'Traffic manager', 'email_local' => 'l.hamdi', 'deal_value' => '15 600 €'],
+            ],
+        ],
+    ];
+}
+
+/**
+ * @param list<array{name: string, job_title: string, email_local: string, deal_value?: string, notes?: string}> $people
+ * @return list<array<string, string>>
+ */
+function harmony_crm_seed_contacts_flatten_company_group(array $group): array
+{
+    $company = (string) ($group['company'] ?? '');
+    if ($company === '') {
+        return [];
+    }
+
+    $rows = [];
+    foreach ($group['people'] ?? [] as $person) {
+        if (!is_array($person)) {
+            continue;
+        }
+        $name = trim((string) ($person['name'] ?? ''));
+        if ($name === '') {
+            continue;
+        }
+        $rows[] = [
+            'name'         => $name,
+            'company'      => $company,
+            'city'         => (string) ($group['city'] ?? ''),
+            'postal_code'  => (string) ($group['postal_code'] ?? ''),
+            'industry'     => (string) ($group['industry'] ?? ''),
+            'deal_value'   => (string) ($person['deal_value'] ?? ''),
+            'email_local'  => (string) ($person['email_local'] ?? sanitize_title($name)),
+            'email_domain' => (string) ($group['email_domain'] ?? 'exemple.fr'),
+            'job_title'    => (string) ($person['job_title'] ?? ''),
+            'notes'        => (string) ($person['notes'] ?? 'Plusieurs contacts sur ce compte entreprise.'),
+        ];
+    }
+
+    return $rows;
+}
+
+/**
+ * @param array<string, list<int>> $contacts_by_company
+ */
+function harmony_crm_seed_contacts_attach_organizations(array $contacts_by_company): void
+{
+    if (!function_exists('harmony_crm_find_organization_id_by_domain')) {
+        require_once get_template_directory() . '/inc/crm-organization-sync.php';
+    }
+
+    foreach ($contacts_by_company as $company_name => $contact_ids) {
+        $contact_ids = array_values(array_filter(array_map('intval', $contact_ids)));
+        if (count($contact_ids) < 2) {
+            continue;
+        }
+
+        $domain = '';
+        foreach ($contact_ids as $contact_id) {
+            $email = strtolower(trim((string) get_post_meta($contact_id, '_harmony_email', true)));
+            if ($email !== '' && str_contains($email, '@')) {
+                $domain = substr($email, (int) strrpos($email, '@') + 1);
+                break;
+            }
+        }
+        if ($domain === '') {
+            continue;
+        }
+
+        $org_id = harmony_crm_find_organization_id_by_domain($domain);
+        if ($org_id <= 0 && function_exists('harmony_crm_create_organization_from_domain')) {
+            $org_id = harmony_crm_create_organization_from_domain($domain, ['name' => $company_name]);
+        }
+        if ($org_id <= 0) {
+            continue;
+        }
+
+        foreach ($contact_ids as $contact_id) {
+            update_post_meta($contact_id, '_harmony_organization_id', $org_id);
+            update_post_meta($contact_id, '_harmony_company', sanitize_text_field($company_name));
+        }
+    }
+}
+
+/**
+ * @return list<array<string, string>>
+ */
+function harmony_crm_seed_contacts_build_personas(int $count): array
+{
+    $count = max(0, $count);
+    $from_groups = [];
+    $group_company_names = [];
+    foreach (harmony_crm_seed_contacts_company_groups() as $group) {
+        $group_company_names[(string) ($group['company'] ?? '')] = true;
+        $from_groups = array_merge($from_groups, harmony_crm_seed_contacts_flatten_company_group($group));
+    }
+
+    $catalog = [
+        ['name' => 'Thomas Giraud', 'company' => 'Giraud & Fils Menuiserie', 'city' => 'Bordeaux', 'postal_code' => '33000', 'job_title' => 'Gérant', 'industry' => 'Artisanat', 'deal_value' => '6 200 €', 'email_local' => 'thomas', 'email_domain' => 'giraud-menuiserie.fr'],
+        ['name' => 'Nadia Benali', 'company' => 'Harmonie RH Conseil', 'city' => 'Paris', 'postal_code' => '75011', 'job_title' => 'Consultante senior', 'industry' => 'Conseil RH', 'deal_value' => '9 800 €', 'email_local' => 'n.benali', 'email_domain' => 'harmonie-rh.com'],
+        ['name' => 'Julien Rousseau', 'company' => 'Rousseau Électricité', 'city' => 'Nantes', 'postal_code' => '44000', 'job_title' => 'Responsable commercial', 'industry' => 'BTP', 'deal_value' => '14 000 €', 'email_local' => 'j.rousseau', 'email_domain' => 'rousseau-elec.fr'],
+        ['name' => 'Camille Fontaine', 'company' => 'La Petite Brasserie du Port', 'city' => 'La Rochelle', 'postal_code' => '17000', 'job_title' => 'Fondatrice', 'industry' => 'Restauration', 'deal_value' => '4 500 €', 'email_local' => 'camille', 'email_domain' => 'brasserie-du-port.fr'],
+        ['name' => 'Marc Delattre', 'company' => 'Delattre Audiovisuel', 'city' => 'Lille', 'postal_code' => '59000', 'job_title' => 'Directeur technique', 'industry' => 'Événementiel', 'deal_value' => '22 300 €', 'email_local' => 'marc.delattre', 'email_domain' => 'delattre-av.fr'],
+        ['name' => 'Élise Perrin', 'company' => 'Perrin Immobilier', 'city' => 'Grenoble', 'postal_code' => '38000', 'job_title' => 'Négociatrice', 'industry' => 'Immobilier', 'deal_value' => '7 900 €', 'email_local' => 'e.perrin', 'email_domain' => 'perrin-immo.fr'],
+        ['name' => 'Yann Leclerc', 'company' => 'Leclerc Paysages', 'city' => 'Rennes', 'postal_code' => '35000', 'job_title' => 'Chef d’entreprise', 'industry' => 'Paysage', 'deal_value' => '11 200 €', 'email_local' => 'yann', 'email_domain' => 'leclerc-paysages.fr'],
+        ['name' => 'Amina Khelifi', 'company' => 'Khelifi Design Studio', 'city' => 'Marseille', 'postal_code' => '13008', 'job_title' => 'Directrice artistique', 'industry' => 'Design', 'deal_value' => '8 400 €', 'email_local' => 'amina', 'email_domain' => 'khelifi-design.fr'],
+        ['name' => 'Pierre Lemoine', 'company' => 'Lemoine Comptabilité', 'city' => 'Toulouse', 'postal_code' => '31000', 'job_title' => 'Expert-comptable', 'industry' => 'Comptabilité', 'deal_value' => '5 600 €', 'email_local' => 'pierre.lemoine', 'email_domain' => 'lemoine-expert.fr'],
+        ['name' => 'Claire Vasseur', 'company' => 'Vasseur Communication', 'city' => 'Strasbourg', 'postal_code' => '67000', 'job_title' => 'Directrice', 'industry' => 'Communication', 'deal_value' => '12 750 €', 'email_local' => 'claire', 'email_domain' => 'vasseur-com.fr'],
+        ['name' => 'Hugo Barbier', 'company' => 'Barbier Automobiles', 'city' => 'Dijon', 'postal_code' => '21000', 'job_title' => 'Responsable après-vente', 'industry' => 'Automobile', 'deal_value' => '16 400 €', 'email_local' => 'h.barbier', 'email_domain' => 'barbier-auto.fr'],
+        ['name' => 'Rémi Cauchy', 'company' => 'Cauchy Informatique', 'city' => 'Tours', 'postal_code' => '37000', 'job_title' => 'Dirigeant', 'industry' => 'Informatique', 'deal_value' => '13 600 €', 'email_local' => 'remi', 'email_domain' => 'cauchy-it.fr'],
+        ['name' => 'Fatou Diallo', 'company' => 'Diallo Traduction', 'city' => 'Paris', 'postal_code' => '75015', 'job_title' => 'Fondatrice', 'industry' => 'Services', 'deal_value' => '3 800 €', 'email_local' => 'contact', 'email_domain' => 'diallo-traduction.fr'],
+        ['name' => 'Valérie Roche', 'company' => 'Roche Esthétique', 'city' => 'Nice', 'postal_code' => '06000', 'job_title' => 'Gérante', 'industry' => 'Bien-être', 'deal_value' => '6 900 €', 'email_local' => 'valerie', 'email_domain' => 'roche-esthetique.fr'],
+        ['name' => 'Antoine Dupuis', 'company' => 'Dupuis Chauffage', 'city' => 'Reims', 'postal_code' => '51100', 'job_title' => 'Commercial', 'industry' => 'Énergie', 'deal_value' => '10 500 €', 'email_local' => 'a.dupuis', 'email_domain' => 'dupuis-chauffage.fr'],
+        ['name' => 'Mélanie Caron', 'company' => 'Caron Optique', 'city' => 'Angers', 'postal_code' => '49000', 'job_title' => 'Directrice de magasin', 'industry' => 'Santé', 'deal_value' => '5 100 €', 'email_local' => 'melanie', 'email_domain' => 'caron-optique.fr'],
+        ['name' => 'Sandrine Millet', 'company' => 'Millet Fleurs', 'city' => 'Aix-en-Provence', 'postal_code' => '13100', 'job_title' => 'Responsable boutique', 'industry' => 'Commerce', 'deal_value' => '2 900 €', 'email_local' => 'sandrine', 'email_domain' => 'millet-fleurs.fr'],
+        ['name' => 'Hélène Joly', 'company' => 'Joly Formation', 'city' => 'Orléans', 'postal_code' => '45000', 'job_title' => 'Responsable pédagogique', 'industry' => 'Formation', 'deal_value' => '8 900 €', 'email_local' => 'helene.joly', 'email_domain' => 'joly-formation.fr'],
+        ['name' => 'Maxime Garnier', 'company' => 'Garnier Piscines', 'city' => 'Perpignan', 'postal_code' => '66000', 'job_title' => 'Gérant', 'industry' => 'Piscines', 'deal_value' => '21 000 €', 'email_local' => 'maxime', 'email_domain' => 'garnier-piscines.fr'],
+        ['name' => 'Céline Aubert', 'company' => 'Aubert Photographie', 'city' => 'Annecy', 'postal_code' => '74000', 'job_title' => 'Photographe', 'industry' => 'Média', 'deal_value' => '4 200 €', 'email_local' => 'celine', 'email_domain' => 'aubert-photo.fr'],
+        ['name' => 'Stéphane Blanchard', 'company' => 'Blanchard Sécurité', 'city' => 'Metz', 'postal_code' => '57000', 'job_title' => 'Directeur', 'industry' => 'Sécurité', 'deal_value' => '17 800 €', 'email_local' => 'stephane', 'email_domain' => 'blanchard-securite.fr'],
+        ['name' => 'Laure Duval', 'company' => 'Duval Nutrition', 'city' => 'Brest', 'postal_code' => '29200', 'job_title' => 'Diététicienne', 'industry' => 'Santé', 'deal_value' => '3 400 €', 'email_local' => 'laure', 'email_domain' => 'duval-nutrition.fr'],
+        ['name' => 'Nicolas Poirier', 'company' => 'Poirier Énergies', 'city' => 'Nîmes', 'postal_code' => '30000', 'job_title' => 'Ingénieur', 'industry' => 'Énergies renouvelables', 'deal_value' => '26 400 €', 'email_local' => 'n.poirier', 'email_domain' => 'poirier-energies.fr'],
+        ['name' => 'Charlotte Renard', 'company' => 'Renard Patrimoine', 'city' => 'Paris', 'postal_code' => '75008', 'job_title' => 'Gestionnaire de patrimoine', 'industry' => 'Finance', 'deal_value' => '13 200 €', 'email_local' => 'c.renard', 'email_domain' => 'renard-patrimoine.fr'],
+        ['name' => 'David Nguyen', 'company' => 'Nguyen Sushi', 'city' => 'Toulon', 'postal_code' => '83000', 'job_title' => 'Gérant', 'industry' => 'Restauration', 'deal_value' => '7 300 €', 'email_local' => 'david', 'email_domain' => 'nguyen-sushi.fr'],
+        ['name' => 'Virginie Collin', 'company' => 'Collin Architecture d’intérieur', 'city' => 'Rouen', 'postal_code' => '76000', 'job_title' => 'Architecte d’intérieur', 'industry' => 'Décoration', 'deal_value' => '9 500 €', 'email_local' => 'virginie', 'email_domain' => 'collin-interieur.fr'],
+        ['name' => 'Olivier Masson', 'company' => 'Masson Transport', 'city' => 'Besançon', 'postal_code' => '25000', 'job_title' => 'Directeur logistique', 'industry' => 'Transport', 'deal_value' => '19 400 €', 'email_local' => 'o.masson', 'email_domain' => 'masson-transport.fr'],
+        ['name' => 'Jessica Robin', 'company' => 'Robin Coaching', 'city' => 'Poitiers', 'postal_code' => '86000', 'job_title' => 'Coach professionnelle', 'industry' => 'Coaching', 'deal_value' => '5 800 €', 'email_local' => 'jessica', 'email_domain' => 'robin-coaching.fr'],
+        ['name' => 'Guillaume Roy', 'company' => 'Roy Marquage', 'city' => 'Saint-Étienne', 'postal_code' => '42000', 'job_title' => 'Responsable atelier', 'industry' => 'Signalétique', 'deal_value' => '8 100 €', 'email_local' => 'guillaume', 'email_domain' => 'roy-marquage.fr'],
+        ['name' => 'Adèle Simon', 'company' => 'Simon Éditions', 'city' => 'Paris', 'postal_code' => '75005', 'job_title' => 'Directrice éditoriale', 'industry' => 'Édition', 'deal_value' => '11 700 €', 'email_local' => 'adele', 'email_domain' => 'simon-editions.fr'],
+        ['name' => 'Fabien Lacroix', 'company' => 'Lacroix Plomberie', 'city' => 'Avignon', 'postal_code' => '84000', 'job_title' => 'Artisan', 'industry' => 'Artisanat', 'deal_value' => '6 600 €', 'email_local' => 'fabien', 'email_domain' => 'lacroix-plomberie.fr'],
+        ['name' => 'Chloé Guérin', 'company' => 'Guérin Crêperie', 'city' => 'Vannes', 'postal_code' => '56000', 'job_title' => 'Gérante', 'industry' => 'Restauration', 'deal_value' => '4 800 €', 'email_local' => 'chloe', 'email_domain' => 'guerin-creperie.fr'],
+        ['name' => 'Mathieu Bonnet', 'company' => 'Bonnet Assurances', 'city' => 'Caen', 'postal_code' => '14000', 'job_title' => 'Courtier', 'industry' => 'Assurance', 'deal_value' => '7 400 €', 'email_local' => 'mathieu', 'email_domain' => 'bonnet-assurances.fr'],
+        ['name' => 'Sonia Boucher', 'company' => 'Boucher Textile', 'city' => 'Roubaix', 'postal_code' => '59100', 'job_title' => 'Acheteuse', 'industry' => 'Textile', 'deal_value' => '20 600 €', 'email_local' => 'sonia', 'email_domain' => 'boucher-textile.fr'],
+        ['name' => 'Arnaud Pelletier', 'company' => 'Pelletier Cuisine Pro', 'city' => 'Limoges', 'postal_code' => '87000', 'job_title' => 'Responsable SAV', 'industry' => 'Équipement pro', 'deal_value' => '14 800 €', 'email_local' => 'arnaud', 'email_domain' => 'pelletier-cuisine.fr'],
+        ['name' => 'Inès Morel', 'company' => 'Morel Enfance', 'city' => 'Amiens', 'postal_code' => '80000', 'job_title' => 'Directrice', 'industry' => 'Petite enfance', 'deal_value' => '9 200 €', 'email_local' => 'ines', 'email_domain' => 'morel-enfance.fr'],
+        ['name' => 'Pauline Gauthier', 'company' => 'Gauthier Vins', 'city' => 'Béziers', 'postal_code' => '34500', 'job_title' => 'œnologue', 'industry' => 'Viticulture', 'deal_value' => '12 300 €', 'email_local' => 'pauline', 'email_domain' => 'gauthier-vins.fr'],
+        ['name' => 'Loïc Fernandez', 'company' => 'Fernandez Nettoyage', 'city' => 'Pau', 'postal_code' => '64000', 'job_title' => 'Gérant', 'industry' => 'Propreté', 'deal_value' => '8 700 €', 'email_local' => 'loic', 'email_domain' => 'fernandez-nettoyage.fr'],
+        ['name' => 'Manon Petit', 'company' => 'Petit Yoga Studio', 'city' => 'Bayonne', 'postal_code' => '64100', 'job_title' => 'Professeure', 'industry' => 'Sport', 'deal_value' => '3 100 €', 'email_local' => 'manon', 'email_domain' => 'petit-yoga.fr'],
+        ['name' => 'Vincent Lefèvre', 'company' => 'Lefèvre Industrie', 'city' => 'Valence', 'postal_code' => '26000', 'job_title' => 'Directeur achats', 'industry' => 'Industrie', 'deal_value' => '35 000 €', 'email_local' => 'v.lefevre', 'email_domain' => 'lefevre-industrie.fr'],
+        ['name' => 'Émilie Dufour', 'company' => 'Dufour Social', 'city' => 'Troyes', 'postal_code' => '10000', 'job_title' => 'Community manager', 'industry' => 'Social media', 'deal_value' => '5 500 €', 'email_local' => 'emilie', 'email_domain' => 'dufour-social.fr'],
+        ['name' => 'Christophe Andre', 'company' => 'Andre Menuiserie Aluminium', 'city' => 'Colmar', 'postal_code' => '68000', 'job_title' => 'Chef d’atelier', 'industry' => 'Menuiserie', 'deal_value' => '17 100 €', 'email_local' => 'christophe', 'email_domain' => 'andre-alu.fr'],
+        ['name' => 'Anaïs Bertrand', 'company' => 'Bertrand Orthodontie', 'city' => 'Chambéry', 'postal_code' => '73000', 'job_title' => 'Orthodontiste', 'industry' => 'Santé', 'deal_value' => '10 900 €', 'email_local' => 'anais', 'email_domain' => 'bertrand-ortho.fr'],
+        ['name' => 'Théo Martinez', 'company' => 'Martinez Esport', 'city' => 'Lyon', 'postal_code' => '69007', 'job_title' => 'Fondateur', 'industry' => 'Esport', 'deal_value' => '14 500 €', 'email_local' => 'theo', 'email_domain' => 'martinez-esport.fr'],
+        ['name' => 'Coralie Hubert', 'company' => 'Hubert Agencement', 'city' => 'Angoulême', 'postal_code' => '16000', 'job_title' => 'Chef de projet', 'industry' => 'Agencement', 'deal_value' => '19 600 €', 'email_local' => 'coralie', 'email_domain' => 'hubert-agencement.fr'],
+        ['name' => 'Léa Serra', 'company' => 'Serra Bijoux', 'city' => 'Cannes', 'postal_code' => '06400', 'job_title' => 'Créatrice', 'industry' => 'Bijouterie', 'deal_value' => '6 300 €', 'email_local' => 'lea', 'email_domain' => 'serra-bijoux.fr'],
+        ['name' => 'Philippe Noël', 'company' => 'Noël Charpente', 'city' => 'Quimper', 'postal_code' => '29000', 'job_title' => 'Charpentier', 'industry' => 'BTP', 'deal_value' => '16 900 €', 'email_local' => 'philippe', 'email_domain' => 'noel-charpente.fr'],
+        ['name' => 'Maëlys Trentin', 'company' => 'Trentin Web', 'city' => 'Bourges', 'postal_code' => '18000', 'job_title' => 'Développeuse', 'industry' => 'Web', 'deal_value' => '7 800 €', 'email_local' => 'maelys', 'email_domain' => 'trentin-web.fr'],
+        ['name' => 'Sébastien Morin', 'company' => 'Morin Élevage', 'city' => 'Vichy', 'postal_code' => '03200', 'job_title' => 'Éleveur', 'industry' => 'Agriculture', 'deal_value' => '12 100 €', 'email_local' => 'sebastien', 'email_domain' => 'morin-elevage.fr'],
+        ['name' => 'Audrey Lacombe', 'company' => 'Lacombe Wedding', 'city' => 'Toulouse', 'postal_code' => '31200', 'job_title' => 'Organisatrice', 'industry' => 'Événementiel', 'deal_value' => '4 600 €', 'email_local' => 'audrey', 'email_domain' => 'lacombe-wedding.fr'],
+    ];
+
+    $solos = array_values(array_filter($catalog, static function (array $row) use ($group_company_names): bool {
+        $company = (string) ($row['company'] ?? '');
+
+        return $company === '' || !isset($group_company_names[$company]);
+    }));
+    shuffle($solos);
+
+    $personas = $from_groups;
+    foreach ($solos as $row) {
+        if (count($personas) >= $count) {
+            break;
+        }
+        $personas[] = $row;
+    }
+    $personas = array_slice($personas, 0, $count);
+    $phones = ['01', '02', '03', '04', '05', '06', '07'];
+    foreach ($personas as $index => &$row) {
+        $prefix = $phones[$index % count($phones)];
+        if ($prefix === '06' || $prefix === '07') {
+            $row['mobile'] = sprintf('%s %02d %02d %02d %02d', $prefix, wp_rand(10, 99), wp_rand(10, 99), wp_rand(10, 99), wp_rand(10, 99));
+            $row['phone'] = sprintf('01 %02d %02d %02d %02d', wp_rand(30, 89), wp_rand(10, 99), wp_rand(10, 99), wp_rand(10, 99));
+        } else {
+            $row['phone'] = sprintf('%s %02d %02d %02d %02d', $prefix, wp_rand(10, 99), wp_rand(10, 99), wp_rand(10, 99), wp_rand(10, 99));
+            $row['mobile'] = sprintf('06 %02d %02d %02d %02d', wp_rand(10, 99), wp_rand(10, 99), wp_rand(10, 99), wp_rand(10, 99));
+        }
+        $row['notes'] ??= 'Contact créé pour la démonstration CRM.';
+    }
+    unset($row);
+
+    while (count($personas) < $count) {
+        $i = count($personas) + 1;
+        $personas[] = [
+            'name'        => 'Contact démo ' . $i,
+            'company'     => 'Entreprise démo ' . $i,
+            'city'        => 'Paris',
+            'postal_code' => '75001',
+            'job_title'   => 'Responsable',
+            'industry'    => 'Services',
+            'deal_value'  => (string) (wp_rand(3, 25) * 1000) . ' €',
+            'email_local' => 'demo' . $i,
+            'email_domain'=> 'exemple.fr',
+            'phone'       => sprintf('01 %02d %02d %02d %02d', wp_rand(40, 78), wp_rand(10, 99), wp_rand(10, 99), wp_rand(10, 99)),
+            'mobile'      => sprintf('06 %02d %02d %02d %02d', wp_rand(10, 99), wp_rand(10, 99), wp_rand(10, 99), wp_rand(10, 99)),
+            'notes'       => 'Contact créé pour la démonstration CRM.',
+        ];
+    }
+
+    return $personas;
+}
+
 function harmony_crm_seed_contacts(int $count = HARMONY_CRM_SEED_CONTACT_COUNT, bool $replace = false): int
 {
     if (function_exists('set_time_limit')) {
@@ -1495,21 +2010,38 @@ function harmony_crm_seed_contacts(int $count = HARMONY_CRM_SEED_CONTACT_COUNT, 
     }
 
     $stages = array_keys(harmony_crm_get_contact_pipeline_stages());
-    $first_names = ['Emma', 'Lucas', 'Léa', 'Hugo', 'Chloé', 'Nathan', 'Camille', 'Louis', 'Sarah', 'Tom', 'Inès', 'Jules', 'Manon', 'Arthur', 'Julie', 'Noah', 'Clara', 'Adam', 'Zoé', 'Paul'];
-    $last_names = ['Martin', 'Bernard', 'Petit', 'Robert', 'Richard', 'Durand', 'Dubois', 'Moreau', 'Laurent', 'Simon', 'Michel', 'Lefebvre', 'Leroy', 'Roux', 'David', 'Bertrand', 'Morel', 'Fournier', 'Girard', 'Bonnet'];
-    $companies = ['Nextera', 'Brightline', 'Horizon Labs', 'Atlas Group', 'Crescendo', 'Volt Services', 'Northwind', 'Studio Kline', 'Asteria', 'Moonlane', 'Flowdesk', 'Silverpine', 'Bluegate', 'Corevia', 'Westfield'];
+    $personas = harmony_crm_seed_contacts_build_personas($count);
+    $used_emails = harmony_crm_seed_contacts_collect_emails();
+    $sources = array_keys(harmony_crm_get_contact_sources());
+    $priorities = array_keys(harmony_crm_get_contact_priorities());
+    $priority_by_stage = [
+        'nouvelle_demande' => 'high',
+        'echange_en_cours' => 'medium',
+        'creation_devis'   => 'high',
+        'devis_a_relancer' => 'high',
+        'negociation'      => 'high',
+        'projet_gagne'     => 'medium',
+        'facturation'      => 'medium',
+        'projet_perdu'     => 'low',
+    ];
 
     $created = 0;
+    /** @var array<string, list<int>> $contacts_by_company */
+    $contacts_by_company = [];
     wp_suspend_cache_addition(true);
     wp_defer_term_counting(true);
 
-    for ($i = 1; $i <= $count; $i++) {
-        $first = $first_names[array_rand($first_names)];
-        $last = $last_names[array_rand($last_names)];
-        $name = $first . ' ' . $last . ' ' . $i;
-        $company = $companies[array_rand($companies)] . ' ' . wp_rand(10, 99);
-        $email = sanitize_title($first . '.' . $last . '.' . $i) . '@example.test';
-        $stage = $stages[array_rand($stages)];
+    foreach ($personas as $index => $persona) {
+        $stage = $stages[$index % count($stages)];
+        $name = (string) ($persona['name'] ?? '');
+        if ($name === '') {
+            continue;
+        }
+
+        $email = harmony_crm_seed_contacts_unique_email($persona, $used_emails);
+        $used_emails[$email] = true;
+        $priority = $priority_by_stage[$stage] ?? $priorities[$index % count($priorities)];
+        $source = $sources[$index % count($sources)];
 
         $post_id = wp_insert_post([
             'post_type'   => HARMONY_CRM_CONTACT_POST_TYPE,
@@ -1517,15 +2049,37 @@ function harmony_crm_seed_contacts(int $count = HARMONY_CRM_SEED_CONTACT_COUNT, 
             'post_title'  => $name,
         ], true);
 
-        if (is_wp_error($post_id)) {
+        if (is_wp_error($post_id) || (int) $post_id <= 0) {
             continue;
         }
 
-        update_post_meta((int) $post_id, '_harmony_stage', $stage);
-        update_post_meta((int) $post_id, '_harmony_company', $company);
-        update_post_meta((int) $post_id, '_harmony_email', $email);
+        $post_id = (int) $post_id;
+        update_post_meta($post_id, '_harmony_stage', $stage);
+        update_post_meta($post_id, '_harmony_company', (string) ($persona['company'] ?? ''));
+        update_post_meta($post_id, '_harmony_email', $email);
+        update_post_meta($post_id, '_harmony_phone', (string) ($persona['phone'] ?? ''));
+        update_post_meta($post_id, '_harmony_notes', (string) ($persona['notes'] ?? ''));
+
+        harmony_crm_save_contact_profile_meta($post_id, harmony_crm_apply_contact_profile_defaults([
+            'job_title'  => (string) ($persona['job_title'] ?? ''),
+            'mobile'     => (string) ($persona['mobile'] ?? ''),
+            'city'       => (string) ($persona['city'] ?? ''),
+            'postal_code'=> (string) ($persona['postal_code'] ?? ''),
+            'country'    => 'France',
+            'industry'   => (string) ($persona['industry'] ?? ''),
+            'source'     => $source,
+            'priority'   => $priority,
+            'deal_value' => (string) ($persona['deal_value'] ?? ''),
+        ]));
+        $company_name = trim((string) ($persona['company'] ?? ''));
+        if ($company_name !== '') {
+            $contacts_by_company[$company_name] ??= [];
+            $contacts_by_company[$company_name][] = $post_id;
+        }
         $created++;
     }
+
+    harmony_crm_seed_contacts_attach_organizations($contacts_by_company);
 
     wp_defer_term_counting(false);
     wp_suspend_cache_addition(false);

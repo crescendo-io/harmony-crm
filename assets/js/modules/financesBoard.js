@@ -7,6 +7,7 @@ import {
     LinearScale,
     Tooltip,
 } from 'chart.js';
+import { financeDocDateLabel, formatDateFr, formatDateTimeFr } from '../utils/harmonyDates.js';
 
 Chart.register(BarController, BarElement, CategoryScale, LinearScale, Tooltip, Legend);
 
@@ -741,12 +742,12 @@ export default function financesBoard(board) {
             const rowSelected = state.selectedId === doc.id ? ' finances-board__row--selected' : '';
             if (state.tab === 'quote') {
                 return `<tr class="finances-board__row${rowSelected}" data-finances-row data-id="${doc.id}" tabindex="0">
-                    <td>${escapeHtml(doc.reference)}</td><td>${client}</td><td>${escapeHtml(doc.sent_date || '—')}</td>
+                    <td>${escapeHtml(doc.reference)}</td><td>${client}</td><td>${escapeHtml(financeDocDateLabel(doc, 'sent_date'))}</td>
                     <td>${escapeHtml(doc.amount_ht_label || '')}</td><td>${quoteStatusBadge(doc.status)}</td></tr>`;
             }
             const rest = (doc.balance_cents || 0) > 0 ? (doc.balance_label || '—') : '—';
             return `<tr class="finances-board__row${rowSelected}" data-finances-row data-id="${doc.id}" tabindex="0">
-                <td>${escapeHtml(doc.reference)}</td><td>${client}</td><td>${escapeHtml(doc.issue_date || '—')}</td>
+                <td>${escapeHtml(doc.reference)}</td><td>${client}</td><td>${escapeHtml(financeDocDateLabel(doc, 'issue_date'))}</td>
                 <td>${escapeHtml(doc.amount_ttc_label || '')}</td>
                 <td>${invoicePaymentBadge(doc)}</td>
                 <td class="finances-board__cell-rest">${escapeHtml(rest)}</td></tr>`;
@@ -818,37 +819,9 @@ export default function financesBoard(board) {
         return segments.join('<span class="finances-detail__meta-sep" aria-hidden="true"> · </span>');
     };
 
-    const formatDateFr = (isoDate, { style = 'medium' } = {}) => {
-        const raw = String(isoDate || '').trim();
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
-            return raw || '—';
-        }
-        const date = new Date(`${raw}T12:00:00`);
-        if (Number.isNaN(date.getTime())) {
-            return raw;
-        }
-        if (style === 'short') {
-            return date.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' });
-        }
-        return date.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
-    };
-
     const formatHistoryAt = (iso) => {
-        const raw = String(iso || '').trim();
-        if (!raw) {
-            return '—';
-        }
-        const date = new Date(raw);
-        if (Number.isNaN(date.getTime())) {
-            return '—';
-        }
-        return date.toLocaleString('fr-FR', {
-            day: '2-digit',
-            month: '2-digit',
-            year: 'numeric',
-            hour: '2-digit',
-            minute: '2-digit',
-        });
+        const formatted = formatDateTimeFr(iso);
+        return formatted || '—';
     };
 
     const formatPaymentMethodLabel = (method) => {

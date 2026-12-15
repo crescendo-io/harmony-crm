@@ -1,3 +1,5 @@
+import { financeDocDateLabel, formatDateFr } from '../utils/harmonyDates.js';
+
 export default function organizationsBoard(board) {
     if (!board || !window.ParamsData?.harmony_contact_nonce) {
         return;
@@ -54,9 +56,9 @@ export default function organizationsBoard(board) {
 
     let searchTimer = null;
     let currentSearch = '';
-    let currentPage = 1;
+    let currentPage = Math.max(1, parseInt(board.dataset.initialPage || '1', 10) || 1);
     let totalItems = parseInt(countEl?.textContent?.match(/\d+/)?.[0] || '0', 10);
-    let totalPages = 1;
+    let totalPages = Math.max(1, parseInt(board.dataset.totalPages || '1', 10) || 1);
     let listLoading = false;
     let currentOrganization = null;
     let contactsLoadedForId = '';
@@ -223,30 +225,18 @@ export default function organizationsBoard(board) {
         return `<ul class="organizations-board__meta-list">${items.join('')}</ul>`;
     };
 
-    const renderLocationCell = (org) => {
-        const sector = typeof org.sector === 'string' ? org.sector.trim() : '';
-        const city = typeof org.city === 'string' ? org.city.trim() : '';
-        if (sector === '' && city === '') {
+    const renderExchangeCell = (org) => {
+        if (!org.has_exchange) {
             return '<span class="organizations-board__meta-muted">—</span>';
         }
-        const lines = [];
-        if (sector !== '') {
-            lines.push(`<span class="organizations-board__location-line">${escapeHtml(sector)}</span>`);
-        }
-        if (city !== '') {
-            lines.push(`<span class="organizations-board__location-line organizations-board__location-line--city">${escapeHtml(city)}</span>`);
-        }
-        return lines.join('');
+
+        return '<span class="organizations-board__badge organizations-board__badge--exchange">Échanges</span>';
     };
 
     const renderRow = (org) => {
         const id = String(org.id ?? '');
         const domain = typeof org.domain === 'string' ? org.domain.trim() : '';
         const notesPreview = typeof org.notes_preview === 'string' ? org.notes_preview.trim() : '';
-        const hasExchange = Boolean(org.has_exchange);
-        const exchangeBadge = hasExchange
-            ? `<span class="organizations-board__badge organizations-board__badge--exchange">Échanges</span>`
-            : '';
 
         return `
             <tr data-organization-row data-organization-id="${escapeHtml(id)}" tabindex="0">
@@ -264,11 +254,10 @@ export default function organizationsBoard(board) {
                     ${renderContactLines(org)}
                 </td>
                 <td class="organizations-board__cell organizations-board__cell--location">
-                    ${renderLocationCell(org)}
+                    ${renderExchangeCell(org)}
                 </td>
                 <td class="organizations-board__cell organizations-board__cell--stats">
                     <span class="organizations-board__contacts-count">${escapeHtml(String(org.contacts_count ?? 0))}</span>
-                    ${exchangeBadge}
                 </td>
                 <td class="organizations-board__cell organizations-board__cell--date">${escapeHtml(org.date_display ?? '')}</td>
             </tr>
@@ -481,7 +470,9 @@ export default function organizationsBoard(board) {
             heroMeta.hidden = parts.length === 0;
         }
         if (heroUpdated instanceof HTMLElement) {
-            const updated = snapshot?.date_display ?? snapshot?.updated_at ?? '';
+            const updated = snapshot?.date_display
+                || formatDateFr(snapshot?.updated_at, { style: 'short' })
+                || '';
             heroUpdated.textContent = updated ? `Mis à jour le ${updated}` : '';
             heroUpdated.hidden = updated === '';
         }
@@ -548,8 +539,8 @@ export default function organizationsBoard(board) {
             }
             return `<section class="finances-embed__section"><h4 class="finances-embed__section-title">${title}</h4><ul class="finances-embed__list">${rows.map(formatter).join('')}</ul></section>`;
         };
-        orgFinancesLists.innerHTML = section('Devis', quotes || [], (d) => `<li><strong>${d.reference}</strong> · ${d.sent_date || '—'} · ${d.amount_ht_label || ''}</li>`)
-            + section('Factures', invoices || [], (d) => `<li><strong>${d.reference}</strong> · ${d.issue_date || '—'} · ${d.amount_ttc_label || ''} · ${d.balance_label || ''}</li>`);
+        orgFinancesLists.innerHTML = section('Devis', quotes || [], (d) => `<li><strong>${escapeHtml(d.reference)}</strong> · ${escapeHtml(financeDocDateLabel(d, 'sent_date'))} · ${escapeHtml(d.amount_ht_label || '')}</li>`)
+            + section('Factures', invoices || [], (d) => `<li><strong>${escapeHtml(d.reference)}</strong> · ${escapeHtml(financeDocDateLabel(d, 'issue_date'))} · ${escapeHtml(d.amount_ttc_label || '')} · ${escapeHtml(d.balance_label || '')}</li>`);
         const hasDocs = orgFinancesLists.innerHTML !== '';
         orgFinancesLists.hidden = !hasDocs;
         if (orgFinancesEmpty instanceof HTMLElement) {

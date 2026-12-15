@@ -961,6 +961,24 @@ function harmony_crm_seed_tasks(int $count = 50, bool $append = true): int
         'Relancer le contact inactif',
         'Partager le planning de déploiement',
         'Valider le périmètre du projet',
+        'Briefer le commercial terrain sur le compte',
+        'Demander le RIB pour le prélèvement',
+        'Configurer l’accès espace client',
+        'Planifier l’audit de conformité documentaire',
+        'Envoyer le récapitulatif tarifaire actualisé',
+        'Vérifier les coordonnées de facturation',
+        'Proposer un point trimestriel de suivi',
+        'Relancer sur la validation interne client',
+        'Transférer le dossier au chargé de compte',
+        'Préparer les slides pour le comité de direction',
+        'Confirmer la présence au webinaire',
+        'Mettre à jour le statut pipeline après RDV',
+        'Envoyer la checklist d’onboarding',
+        'Obtenir le retour sur le POC',
+        'Caler l’atelier de cadrage fonctionnel',
+        'Relancer pour fixer la date de kick-off',
+        'Archiver les échanges dans le dossier CRM',
+        'Demander un témoignage client écrit',
     ];
 
     $comment_pool = [
@@ -978,6 +996,12 @@ function harmony_crm_seed_tasks(int $count = 50, bool $append = true): int
     $pending_by_contact = [];
 
     $today = new DateTimeImmutable('today', wp_timezone());
+
+    $title_pick_order = array_keys($title_pool);
+    if ($count <= count($title_pool)) {
+        shuffle($title_pick_order);
+        $title_pick_order = array_slice($title_pick_order, 0, $count);
+    }
 
     for ($i = 0; $i < $count; $i++) {
         $contact_id = $contact_ids[array_rand($contact_ids)];
@@ -1004,9 +1028,13 @@ function harmony_crm_seed_tasks(int $count = 50, bool $append = true): int
             $assignee_id = $assignee_ids[array_rand($assignee_ids)];
         }
 
-        $title = $title_pool[array_rand($title_pool)];
-        if ($count > count($title_pool)) {
-            $title .= ' #' . wp_rand(100, 999);
+        if ($count <= count($title_pool)) {
+            $title = $title_pool[$title_pick_order[$i]];
+        } else {
+            $title = $title_pool[array_rand($title_pool)];
+            if ($count > count($title_pool)) {
+                $title .= ' #' . wp_rand(100, 999);
+            }
         }
 
         $task = harmony_crm_normalize_contact_task([

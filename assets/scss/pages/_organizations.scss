@@ -166,6 +166,10 @@
 
 .organizations-board__cell--location {
     font-size: 1.35rem;
+
+    .organizations-board__badge {
+        margin-top: 0;
+    }
 }
 
 .organizations-board__location-line {
@@ -188,7 +192,6 @@
 
 .organizations-board__badge {
     display: inline-block;
-    margin-top: 0.5rem;
     padding: 0.2rem 0.55rem;
     border-radius: 999px;
     font-size: 1.1rem;

@@ -13,6 +13,7 @@ require_once (__DIR__ . '/inc/methods.php');
 require_once (__DIR__ . '/inc/ajax-methods.php');
 require_once (__DIR__ . '/inc/login.php');
 require_once (__DIR__ . '/inc/crm.php');
+require_once (__DIR__ . '/inc/crm-dates.php');
 require_once (__DIR__ . '/inc/crm-contacts.php');
 require_once (__DIR__ . '/inc/crm-contact-custom-fields.php');
 require_once (__DIR__ . '/inc/crm-contact-mbox-import.php');
@@ -25,6 +26,7 @@ require_once (__DIR__ . '/inc/crm-tasks.php');
 require_once (__DIR__ . '/inc/crm-access.php');
 require_once (__DIR__ . '/inc/crm-roles.php');
 require_once (__DIR__ . '/inc/crm-finances.php');
+require_once (__DIR__ . '/inc/crm-dashboard.php');
 
 require_once (__DIR__ . '/inc/vendors/vendor/autoload.php');
 
@@ -66,6 +68,7 @@ function scripts_site(){
             'exampleNonce' => wp_create_nonce('exampleNonce'),
             'harmony_contact_nonce' => wp_create_nonce('harmony_crm_contacts'),
             'current_user_id' => get_current_user_id(),
+            'date_locale' => harmony_crm_date_locale_for_js(),
         ], harmony_crm_get_access_mode_payload_for_client());
         wp_localize_script('app', 'ParamsData', $dataToBePassed);
     }

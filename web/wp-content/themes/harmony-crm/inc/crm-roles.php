@@ -124,7 +124,7 @@ function harmony_crm_assignee_id_in_data_scope(int $assignee_id): bool
     }
 
     if ($assignee_id <= 0) {
-        return false;
+        return true;
     }
 
     return in_array($assignee_id, $allowed, true);

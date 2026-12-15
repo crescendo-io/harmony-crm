@@ -1,3 +1,5 @@
+import { financeDocDateLabel, formatDateFr } from '../utils/harmonyDates.js';
+
 export default function contactsBoard(board) {
     if (!board || !window.ParamsData?.harmony_contact_nonce) {
         return;
@@ -1243,17 +1245,7 @@ export default function contactsBoard(board) {
         return initials || '?';
     };
 
-    const formatOverviewDate = (isoDate) => {
-        const raw = String(isoDate || '').trim();
-        if (raw === '') {
-            return '';
-        }
-        const parts = raw.split('-');
-        if (parts.length === 3) {
-            return `${parts[2]}/${parts[1]}/${parts[0]}`;
-        }
-        return raw;
-    };
+    const formatOverviewDate = (isoDate) => formatDateFr(isoDate, { style: 'short' });
 
     const buildAddressDisplay = () => {
         if (!(contactForm instanceof HTMLFormElement)) {
@@ -1326,8 +1318,8 @@ export default function contactsBoard(board) {
             }
             return `<section class="finances-embed__section"><h4 class="finances-embed__section-title">${title}</h4><ul class="finances-embed__list">${rows.map(formatter).join('')}</ul></section>`;
         };
-        const qHtml = section('Devis', quotes || [], (d) => `<li><strong>${d.reference}</strong> · ${d.sent_date || '—'} · ${d.amount_ht_label || ''}</li>`);
-        const iHtml = section('Factures', invoices || [], (d) => `<li><strong>${d.reference}</strong> · ${d.issue_date || '—'} · ${d.amount_ttc_label || ''} · ${d.balance_label || ''}</li>`);
+        const qHtml = section('Devis', quotes || [], (d) => `<li><strong>${escapeHtml(d.reference)}</strong> · ${escapeHtml(financeDocDateLabel(d, 'sent_date'))} · ${escapeHtml(d.amount_ht_label || '')}</li>`);
+        const iHtml = section('Factures', invoices || [], (d) => `<li><strong>${escapeHtml(d.reference)}</strong> · ${escapeHtml(financeDocDateLabel(d, 'issue_date'))} · ${escapeHtml(d.amount_ttc_label || '')} · ${escapeHtml(d.balance_label || '')}</li>`);
         contactFinancesLists.innerHTML = qHtml + iHtml;
         const hasDocs = contactFinancesLists.innerHTML !== '';
         contactFinancesLists.hidden = !hasDocs;
@@ -2594,9 +2586,9 @@ export default function contactsBoard(board) {
             return match?.label || value;
         }
         if (def.type === 'date') {
-            const parts = value.split('-');
-            if (parts.length === 3) {
-                return `${parts[2]}/${parts[1]}/${parts[0]}`;
+            const formatted = formatDateFr(value, { style: 'short' });
+            if (formatted) {
+                return formatted;
             }
         }
 
@@ -3202,7 +3194,10 @@ export default function contactsBoard(board) {
 
     const formatContactDate = (contact) => {
         const template = board.dataset.dateUpdatedLabel || 'Mis à jour le %s';
-        return template.replace('%s', contact.date_display || contact.updated_at || '');
+        const label = contact.date_display
+            || formatDateFr(contact.updated_at, { style: 'short' })
+            || String(contact.updated_at || '');
+        return template.replace('%s', label);
     };
 
     const contactCardPriorityLabel = (contact) => {
