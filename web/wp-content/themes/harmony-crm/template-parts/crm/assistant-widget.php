@@ -45,7 +45,7 @@ $assistant_perms = harmony_crm_assistant_widget_permissions();
         <div class="crm-assistant__messages" data-crm-assistant-messages role="log" aria-relevant="additions">
             <div class="crm-assistant__welcome" data-crm-assistant-welcome>
                 <p class="crm-assistant__welcome-lead">
-                    <?php esc_html_e('Bonjour. Je réponds à partir de vos contacts, projets, tâches et documents financiers visibles.', 'default'); ?>
+                    <?php esc_html_e('Bonjour. Posez votre question par écrit sur votre CRM.', 'default'); ?>
                 </p>
                 <p class="crm-assistant__welcome-hint"><?php esc_html_e('Essayez par exemple :', 'default'); ?></p>
                 <div class="crm-assistant__suggestions" role="list">

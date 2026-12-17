@@ -3,7 +3,8 @@
 declare(strict_types=1);
 
 const HARMONY_CRM_ASSISTANT_MODEL_OPTION = 'harmony_crm_assistant_model';
-const HARMONY_CRM_ASSISTANT_CONTEXT_MAX_CHARS = 32000;
+const HARMONY_CRM_ASSISTANT_CONTEXT_MAX_CHARS = 56000;
+const HARMONY_CRM_ASSISTANT_PROJECT_CATALOG_MAX = 150;
 
 function harmony_crm_assistant_model(): string
 {
@@ -117,10 +118,188 @@ function harmony_crm_assistant_empty_plan(): array
         'task_mode'        => 'none',
         'recent_contacts'  => 0,
         'recent_projects'  => 0,
-        'finance_month'     => '',
-        'assignee_user_ids' => [],
-        'source'            => 'empty',
+        'finance_month'         => '',
+        'assignee_user_ids'     => [],
+        'finance_contact_scoped'    => false,
+        'project_catalog_limit'     => 0,
+        'project_catalog_contact_ids' => [],
+        'source'                    => 'empty',
     ];
+}
+
+/**
+ * Ajoute les domaines CRM que l'utilisateur a le droit de voir (couverture maximale).
+ *
+ * @param array<string, mixed> $plan
+ *
+ * @return array<string, mixed>
+ */
+function harmony_crm_assistant_merge_permitted_domains(array $plan): array
+{
+    $map = [
+        'contacts' => 'contacts',
+        'projects' => 'projects',
+        'tasks'    => 'tasks',
+        'finances' => 'finances',
+    ];
+
+    foreach ($map as $domain => $permission) {
+        if (!function_exists('harmony_crm_current_user_can_view') || !harmony_crm_current_user_can_view($permission)) {
+            continue;
+        }
+        if (!in_array($domain, $plan['domains'], true)) {
+            $plan['domains'][] = $domain;
+        }
+    }
+
+    $plan['domains'] = array_values(array_unique($plan['domains']));
+
+    return $plan;
+}
+
+/**
+ * @param array<string, mixed> $plan
+ *
+ * @return array<string, mixed>
+ */
+function harmony_crm_assistant_finalize_assistant_plan(array $plan): array
+{
+    $plan = harmony_crm_assistant_merge_permitted_domains($plan);
+
+    if (in_array('finances', $plan['domains'], true) && (string) ($plan['finance_mode'] ?? 'none') === 'none') {
+        $plan['finance_mode'] = 'summary';
+    }
+
+    if (in_array('tasks', $plan['domains'], true) && (string) ($plan['task_mode'] ?? 'none') === 'none') {
+        $plan['task_mode'] = 'open';
+    }
+
+    $contact_ids = is_array($plan['contact_ids'] ?? null) ? $plan['contact_ids'] : [];
+    if ($contact_ids === []) {
+        if (in_array('contacts', $plan['domains'], true)) {
+            $plan['recent_contacts'] = max((int) ($plan['recent_contacts'] ?? 0), 18);
+        }
+        if (in_array('projects', $plan['domains'], true)) {
+            $plan['recent_projects'] = max((int) ($plan['recent_projects'] ?? 0), 14);
+        }
+    }
+
+    if (in_array('projects', $plan['domains'], true)) {
+        $plan['project_catalog_limit'] = max(
+            (int) ($plan['project_catalog_limit'] ?? 0),
+            HARMONY_CRM_ASSISTANT_PROJECT_CATALOG_MAX
+        );
+    }
+
+    return $plan;
+}
+
+/**
+ * Vue d’ensemble (même logique que le tableau de bord CRM).
+ *
+ * @return list<string>
+ */
+function harmony_crm_assistant_build_overview_lines(): array
+{
+    if (!function_exists('harmony_crm_build_dashboard_payload')) {
+        return [];
+    }
+
+    $dash = harmony_crm_build_dashboard_payload();
+    $lines = [
+        '## Vue d’ensemble CRM (tableau de bord)',
+        '- Date du jour : ' . (string) ($dash['today'] ?? wp_date('Y-m-d')),
+    ];
+
+    if (!empty($dash['can_view_contacts'])) {
+        $lines[] = '- Contacts (total visible) : ' . (int) ($dash['contacts_total'] ?? 0);
+        $pipeline = is_array($dash['pipeline'] ?? null) ? $dash['pipeline'] : [];
+        if ($pipeline !== []) {
+            $lines[] = '- Pipeline contacts (répartition) :';
+            foreach (array_slice($pipeline, 0, 12) as $row) {
+                if (!is_array($row)) {
+                    continue;
+                }
+                $lines[] = '  - ' . (string) ($row['label'] ?? '—')
+                    . ' : ' . (int) ($row['count'] ?? 0);
+            }
+        }
+    }
+
+    if (!empty($dash['can_view_tasks'])) {
+        $actions = is_array($dash['actions'] ?? null) ? $dash['actions'] : [];
+        $lines[] = '- Tâches dues aujourd’hui : ' . (int) ($actions['tasks_due_today'] ?? 0);
+        $lines[] = '- Tâches en retard : ' . (int) ($actions['tasks_overdue'] ?? 0);
+        $urgent = is_array($dash['tasks_urgent'] ?? null) ? $dash['tasks_urgent'] : [];
+        if ($urgent !== []) {
+            $lines[] = '- Tâches urgentes (extrait) :';
+            foreach (array_slice($urgent, 0, 8) as $task) {
+                if (!is_array($task)) {
+                    continue;
+                }
+                $lines[] = sprintf(
+                    '  - %s | échéance=%s | contact=%s',
+                    (string) ($task['title'] ?? '—'),
+                    (string) ($task['due_date_display'] ?? $task['due_date'] ?? '—'),
+                    (string) ($task['contact_name'] ?? '—')
+                );
+            }
+        }
+    }
+
+    if (!empty($dash['can_view_finances'])) {
+        $actions = is_array($dash['actions'] ?? null) ? $dash['actions'] : [];
+        $lines[] = '- Devis en attente (envoyés) : ' . (int) ($actions['quotes_pending'] ?? 0);
+        $lines[] = '- Factures en retard : ' . (int) ($actions['invoices_overdue'] ?? 0);
+        $fin = is_array($dash['finances'] ?? null) ? $dash['finances'] : [];
+        $kpi = is_array($fin['kpi'] ?? null) ? $fin['kpi'] : [];
+        if ($kpi !== []) {
+            $lines[] = '- Trésorerie (' . (string) ($fin['period_label'] ?? 'période courante') . ') :';
+            $lines[] = '  - Facturé HT : ' . (string) ($kpi['invoiced_ht_label'] ?? '—');
+            $lines[] = '  - Encaissé TTC : ' . (string) ($kpi['collected_ttc_label'] ?? '—');
+            $lines[] = '  - Reste à encaisser TTC : ' . (string) ($kpi['balance_ttc_label'] ?? '—');
+            $lines[] = '  - En retard TTC : ' . (string) ($kpi['overdue_ttc_label'] ?? '—');
+        }
+        $overdue = is_array($dash['invoices_overdue'] ?? null) ? $dash['invoices_overdue'] : [];
+        if ($overdue !== []) {
+            $lines[] = '- Factures en retard (extrait) :';
+            foreach (array_slice($overdue, 0, 8) as $inv) {
+                if (!is_array($inv)) {
+                    continue;
+                }
+                $lines[] = sprintf(
+                    '  - %s | %s | solde=%s | échéance=%s',
+                    (string) ($inv['reference'] ?? '—'),
+                    (string) ($inv['client_label'] ?? '—'),
+                    (string) ($inv['balance_label'] ?? '—'),
+                    (string) ($inv['due_date_display'] ?? $inv['due_date'] ?? '—')
+                );
+            }
+        }
+    }
+
+    if (function_exists('harmony_crm_current_user_can_view') && harmony_crm_current_user_can_view('projects')
+        && function_exists('harmony_crm_get_stage_project_counts')) {
+        $counts = harmony_crm_get_stage_project_counts();
+        $total = array_sum($counts);
+        $active = function_exists('harmony_crm_count_active_projects')
+            ? harmony_crm_count_active_projects()
+            : $total;
+        $lines[] = '- Projets (total visible) : ' . $total . ' (hors archive : ' . $active . ')';
+        $stages = function_exists('harmony_crm_get_project_pipeline_stages')
+            ? harmony_crm_get_project_pipeline_stages()
+            : [];
+        if ($counts !== [] && $stages !== []) {
+            $lines[] = '- Pipeline projets (répartition) :';
+            foreach ($stages as $slug => $label) {
+                $lines[] = '  - ' . (string) $label . ' : ' . (int) ($counts[$slug] ?? 0);
+            }
+        }
+    }
+
+    $lines[] = '';
+
+    return $lines;
 }
 
 function harmony_crm_assistant_normalize_match_string(string $text): string
@@ -580,6 +759,10 @@ function harmony_crm_assistant_plan_request_heuristic(string $message, array $hi
     if (preg_match('/\b(projet|project|budget|mission|livrable)\b/u', $lower)) {
         $domains[] = 'projects';
     }
+    if (preg_match('/\b(projets?|projects?)\b/u', $lower)
+        && preg_match('/\b(tous|toutes|liste|combien|nombre|inventaire|portefeuille|mes)\b/u', $lower)) {
+        $plan['project_catalog_limit'] = HARMONY_CRM_ASSISTANT_PROJECT_CATALOG_MAX;
+    }
     if (preg_match('/\b(tache|tâche|taches|tâches|échéance|echeance|assigné|assigne|assignée|todo|à venir|a venir)\b/u', $lower)) {
         $domains[] = 'tasks';
     }
@@ -731,10 +914,19 @@ function harmony_crm_assistant_merge_plan(array $plan, array $overrides): array
         }
     }
 
-    foreach (['recent_contacts', 'recent_projects'] as $key) {
+    foreach (['recent_contacts', 'recent_projects', 'project_catalog_limit'] as $key) {
         if (isset($overrides[$key])) {
-            $plan[$key] = max($plan[$key], (int) $overrides[$key]);
+            $plan[$key] = max((int) ($plan[$key] ?? 0), (int) $overrides[$key]);
         }
+    }
+
+    if (isset($overrides['project_catalog_contact_ids']) && is_array($overrides['project_catalog_contact_ids'])) {
+        $merged = array_merge(
+            is_array($plan['project_catalog_contact_ids'] ?? null) ? $plan['project_catalog_contact_ids'] : [],
+            $overrides['project_catalog_contact_ids']
+        );
+        $merged = array_values(array_unique(array_filter(array_map('intval', $merged), static fn (int $id): bool => $id > 0)));
+        $plan['project_catalog_contact_ids'] = $merged;
     }
 
     $plan['domains'] = array_values(array_unique($plan['domains']));
@@ -822,7 +1014,8 @@ Clés autorisées :
 - task_mode : "none" | "open" | "overdue" | "upcoming"
 - assignee_user_ids : tableau d'entiers (IDs utilisateurs WordPress assignés aux tâches — pas des contacts)
 - recent_contacts : entier 0-15 (liste récente si question globale)
-- recent_projects : entier 0-15
+- recent_projects : entier 0-15 (legacy)
+- project_catalog_limit : entier 0-150 (nombre de projets à lister ; 150 = inventaire quasi complet)
 PROMPT;
 
     $user = "Historique récent :\n" . implode("\n", $history_lines) . "\n\nQuestion actuelle :\n" . $message;
@@ -904,6 +1097,10 @@ PROMPT;
 
     $plan['recent_contacts'] = max(0, min(15, (int) ($decoded['recent_contacts'] ?? 0)));
     $plan['recent_projects'] = max(0, min(15, (int) ($decoded['recent_projects'] ?? 0)));
+    $plan['project_catalog_limit'] = max(
+        (int) ($plan['project_catalog_limit'] ?? 0),
+        max(0, min(HARMONY_CRM_ASSISTANT_PROJECT_CATALOG_MAX, (int) ($decoded['project_catalog_limit'] ?? 0)))
+    );
 
     if (isset($decoded['finance_month']) && is_string($decoded['finance_month'])) {
         $month = sanitize_text_field($decoded['finance_month']);
@@ -987,7 +1184,9 @@ function harmony_crm_assistant_resolve_plan(string $message, array $history): ar
 
     $plan = harmony_crm_assistant_apply_task_assignee_to_plan($plan, $message, $history);
 
-    return harmony_crm_assistant_apply_finance_month_to_plan($plan, $message, $history);
+    $plan = harmony_crm_assistant_apply_finance_month_to_plan($plan, $message, $history);
+
+    return harmony_crm_assistant_finalize_assistant_plan($plan);
 }
 
 /**
@@ -1390,11 +1589,13 @@ function harmony_crm_assistant_resolve_contact_ids_from_search(array $search_ter
 /**
  * @return list<int>
  */
-function harmony_crm_assistant_project_ids_for_contact(int $contact_id, int $limit = 8): array
+function harmony_crm_assistant_project_ids_for_contact(int $contact_id, int $limit = 100): array
 {
     if ($contact_id <= 0 || !defined('HARMONY_CRM_PROJECT_POST_TYPE')) {
         return [];
     }
+
+    $limit = max(1, min(500, $limit));
 
     $posts = get_posts([
         'post_type'              => HARMONY_CRM_PROJECT_POST_TYPE,
@@ -1476,13 +1677,23 @@ function harmony_crm_assistant_enrich_plan_for_client_contacts(array $plan, arra
     $plan['contact_ids'] = array_values(array_unique(array_merge($plan['contact_ids'], $contact_ids)));
 
     foreach ($contact_ids as $contact_id) {
-        foreach (harmony_crm_assistant_project_ids_for_contact($contact_id, 8) as $project_id) {
+        foreach (harmony_crm_assistant_project_ids_for_contact($contact_id, 200) as $project_id) {
             $plan['project_ids'][] = $project_id;
         }
     }
     $plan['project_ids'] = array_values(array_unique($plan['project_ids']));
     $plan['recent_contacts'] = 0;
     $plan['recent_projects'] = 0;
+    $merged_catalog_contacts = array_merge(
+        is_array($plan['project_catalog_contact_ids'] ?? null) ? $plan['project_catalog_contact_ids'] : [],
+        $contact_ids
+    );
+    $plan['project_catalog_contact_ids'] = array_values(array_unique(array_map('intval', $merged_catalog_contacts)));
+    $plan['project_catalog_limit'] = max(
+        (int) ($plan['project_catalog_limit'] ?? 0),
+        HARMONY_CRM_ASSISTANT_PROJECT_CATALOG_MAX
+    );
+    $plan['finance_contact_scoped'] = count($plan['contact_ids']) === 1;
 
     return $plan;
 }
@@ -1636,9 +1847,6 @@ function harmony_crm_assistant_finance_kpi_summary_rows(array $plan): array
     $period_all = ['preset' => 'all', 'from' => '', 'to' => '', 'compare' => false, 'month' => ''];
     $dash = harmony_crm_finance_build_dashboard($period_all, $quotes, $invoices);
     $kpi = is_array($dash['kpi'] ?? null) ? $dash['kpi'] : [];
-    if ($kpi === []) {
-        return [];
-    }
 
     return [
         '### Synthèse trésorerie — toutes périodes (page Trésorerie)',
@@ -1738,15 +1946,16 @@ function harmony_crm_assistant_finance_document_matches_plan(array $doc, array $
         }
     }
 
-    $contact_filter = array_slice($plan['contact_ids'], 0, 8);
-    $project_filter = array_slice($plan['project_ids'], 0, 8);
+    $contact_filter = array_slice($plan['contact_ids'], 0, 10);
+    $project_filter = array_slice($plan['project_ids'], 0, 10);
     $cid = (int) ($doc['contact_id'] ?? 0);
     $pid = (int) ($doc['project_id'] ?? 0);
 
-    if ($contact_filter !== [] && !in_array($cid, $contact_filter, true)) {
+    $scope_finance_to_contact = !empty($plan['finance_contact_scoped']);
+    if ($scope_finance_to_contact && $contact_filter !== [] && !in_array($cid, $contact_filter, true)) {
         return false;
     }
-    if ($project_filter !== [] && !in_array($pid, $project_filter, true)) {
+    if ($project_filter !== [] && count($project_filter) <= 2 && !in_array($pid, $project_filter, true)) {
         return false;
     }
 
@@ -1780,7 +1989,7 @@ function harmony_crm_assistant_fetch_finance_rows(array $plan): array
     $plan['finance_mode'] = harmony_crm_assistant_normalize_finance_mode((string) ($plan['finance_mode'] ?? 'all'));
 
     $rows = harmony_crm_assistant_finance_kpi_summary_rows($plan);
-    $max_docs = in_array($plan['finance_mode'], ['summary'], true) ? 20 : 55;
+    $max_docs = in_array($plan['finance_mode'], ['summary'], true) ? 35 : 100;
 
     $quotes = function_exists('harmony_crm_finance_load_all_quotes')
         ? harmony_crm_finance_load_all_quotes()
@@ -1935,7 +2144,7 @@ function harmony_crm_assistant_fetch_task_rows(array $plan): array
         );
 
         $matched++;
-        if ($matched >= 40) {
+        if ($matched >= 100) {
             break;
         }
     }
@@ -1994,48 +2203,113 @@ function harmony_crm_assistant_recent_contact_summary_rows(int $limit): array
 }
 
 /**
+ * @param array<string, mixed> $plan
+ */
+function harmony_crm_assistant_resolve_project_catalog_limit(array $plan): int
+{
+    if (!in_array('projects', is_array($plan['domains'] ?? null) ? $plan['domains'] : [], true)) {
+        return 0;
+    }
+
+    $limit = (int) ($plan['project_catalog_limit'] ?? 0);
+    if ($limit <= 0) {
+        $limit = (int) ($plan['recent_projects'] ?? 0);
+    }
+    if ($limit <= 0) {
+        $limit = HARMONY_CRM_ASSISTANT_PROJECT_CATALOG_MAX;
+    }
+
+    return max(1, min(HARMONY_CRM_ASSISTANT_PROJECT_CATALOG_MAX, $limit));
+}
+
+/**
+ * Liste les projets visibles (tri par dernière modification), avec total réel côté serveur.
+ *
+ * @param list<int> $contact_ids_filter
+ *
  * @return list<string>
  */
-function harmony_crm_assistant_recent_project_summary_rows(int $limit): array
+function harmony_crm_assistant_project_catalog_rows(int $limit, array $contact_ids_filter = []): array
 {
-    if ($limit <= 0 || !harmony_crm_current_user_can_view('projects')) {
+    if ($limit <= 0 || !harmony_crm_current_user_can_view('projects') || !defined('HARMONY_CRM_PROJECT_POST_TYPE')) {
         return [];
     }
 
+    $limit = max(1, min(HARMONY_CRM_ASSISTANT_PROJECT_CATALOG_MAX, $limit));
+    $contact_ids_filter = array_values(array_unique(array_filter(
+        array_map('intval', $contact_ids_filter),
+        static fn (int $id): bool => $id > 0
+    )));
+
     $stages = harmony_crm_get_project_pipeline_stages();
-    $rows = [];
     $post_ids = get_posts([
         'post_type'              => HARMONY_CRM_PROJECT_POST_TYPE,
         'post_status'            => 'publish',
-        'posts_per_page'         => min(35, $limit + 10),
+        'posts_per_page'         => -1,
         'orderby'                => 'modified',
         'order'                  => 'DESC',
         'fields'                 => 'ids',
         'no_found_rows'          => true,
+        'update_post_meta_cache' => true,
+        'update_post_term_cache' => false,
     ]);
 
+    $rows = [];
+    $total_visible = 0;
     foreach ($post_ids as $post_id) {
         $post_id = (int) $post_id;
         if ($post_id <= 0 || !harmony_crm_project_visible_for_data_scope((string) $post_id)) {
+            continue;
+        }
+        if ($contact_ids_filter !== []) {
+            $linked_contact = (int) get_post_meta($post_id, '_harmony_contact_id', true);
+            if (!in_array($linked_contact, $contact_ids_filter, true)) {
+                continue;
+            }
+        }
+        $total_visible++;
+        if (count($rows) >= $limit) {
             continue;
         }
         $stage = (string) get_post_meta($post_id, '_harmony_stage', true);
         $contact_id = (int) get_post_meta($post_id, '_harmony_contact_id', true);
         $organization_id = (int) get_post_meta($post_id, '_harmony_organization_id', true);
         $client = harmony_crm_project_client_display_name($contact_id, $organization_id, '');
+        $modified = get_post_field('post_modified', $post_id);
+        $modified_display = $modified ? harmony_crm_format_date_short((string) $modified) : '—';
         $rows[] = sprintf(
-            '- id=%d | %s | étape=%s | client=%s',
+            '- id=%d | %s | étape=%s | client=%s | modif=%s',
             $post_id,
             get_the_title($post_id),
             $stages[$stage] ?? $stage,
-            $client !== '' ? $client : '—'
+            $client !== '' ? $client : '—',
+            $modified_display
         );
-        if (count($rows) >= $limit) {
-            break;
-        }
     }
 
-    return $rows;
+    if ($total_visible === 0) {
+        return ['- Aucun projet visible dans ce périmètre.'];
+    }
+
+    $scope_label = $contact_ids_filter !== [] ? ' (filtré par contact(s) client)' : '';
+    $header = sprintf(
+        '- Total projets visibles%s : %d',
+        $scope_label,
+        $total_visible
+    );
+    if ($total_visible > count($rows)) {
+        $header .= sprintf(' — liste : %d plus récents (limite assistant %d)', count($rows), $limit);
+    }
+
+    return array_merge([$header], $rows);
+}
+
+/**
+ * @return list<string>
+ */
+function harmony_crm_assistant_recent_project_summary_rows(int $limit): array
+{
+    return harmony_crm_assistant_project_catalog_rows($limit, []);
 }
 
 /**
@@ -2056,6 +2330,7 @@ function harmony_crm_assistant_build_data_context_for_plan(array $plan, string $
 {
     $plan = harmony_crm_assistant_apply_task_assignee_to_plan($plan, $message, $history);
     $plan = harmony_crm_assistant_apply_finance_month_to_plan($plan, $message, $history);
+    $plan = harmony_crm_assistant_finalize_assistant_plan($plan);
 
     $month_hint = (string) ($plan['finance_month'] ?? '');
     $assignee_hint = is_array($plan['assignee_user_ids'] ?? null) ? $plan['assignee_user_ids'] : [];
@@ -2067,6 +2342,11 @@ function harmony_crm_assistant_build_data_context_for_plan(array $plan, string $
             . ($assignee_hint !== [] ? ' | assignee_user_ids=' . implode(',', array_map('intval', $assignee_hint)) : ''),
         '',
     ];
+
+    $overview = harmony_crm_assistant_build_overview_lines();
+    if ($overview !== []) {
+        array_push($lines, ...$overview);
+    }
 
     $contact_ids = $plan['contact_ids'];
     $project_ids = $plan['project_ids'];
@@ -2081,7 +2361,7 @@ function harmony_crm_assistant_build_data_context_for_plan(array $plan, string $
 
     if (in_array('contacts', $plan['domains'], true) && !$task_assignee_focus) {
         if ($contact_ids === [] && $search_terms !== []) {
-            $contact_ids = harmony_crm_assistant_resolve_contact_ids_from_search($search_terms, 6, $history);
+            $contact_ids = harmony_crm_assistant_resolve_contact_ids_from_search($search_terms, 10, $history);
         }
         if ($contact_ids === []) {
             foreach (harmony_crm_assistant_extract_email_addresses($message) as $email) {
@@ -2103,12 +2383,15 @@ function harmony_crm_assistant_build_data_context_for_plan(array $plan, string $
         $project_ids = array_values(array_unique(array_merge($project_ids, $plan['project_ids'])));
     }
 
-    if (in_array('projects', $plan['domains'], true) && $project_ids === [] && $plan['project_search'] !== []) {
-        $project_ids = harmony_crm_assistant_resolve_project_ids_from_search($plan['project_search'], 6);
+    if (in_array('projects', $plan['domains'], true) && $project_ids === []) {
+        $project_terms = $plan['project_search'] !== [] ? $plan['project_search'] : $search_terms;
+        if ($project_terms !== []) {
+            $project_ids = harmony_crm_assistant_resolve_project_ids_from_search($project_terms, 10);
+        }
     }
 
-    $contact_ids = array_slice(array_values(array_unique($contact_ids)), 0, 6);
-    $project_ids = array_slice(array_values(array_unique($project_ids)), 0, 8);
+    $contact_ids = array_slice(array_values(array_unique($contact_ids)), 0, 10);
+    $project_ids = array_slice(array_values(array_unique($project_ids)), 0, 12);
 
     $plan['contact_ids'] = $contact_ids;
     $plan['project_ids'] = $project_ids;
@@ -2136,6 +2419,18 @@ function harmony_crm_assistant_build_data_context_for_plan(array $plan, string $
     }
 
     if (in_array('projects', $plan['domains'], true) && function_exists('harmony_crm_get_project_detail')) {
+        $catalog_limit = harmony_crm_assistant_resolve_project_catalog_limit($plan);
+        $catalog_contact_filter = is_array($plan['project_catalog_contact_ids'] ?? null)
+            ? $plan['project_catalog_contact_ids']
+            : [];
+        if ($catalog_limit > 0) {
+            harmony_crm_assistant_append_section(
+                $lines,
+                'Inventaire projets (liste visible CRM)',
+                harmony_crm_assistant_project_catalog_rows($catalog_limit, $catalog_contact_filter)
+            );
+        }
+
         $detail_blocks = [];
         foreach ($project_ids as $project_id) {
             $detail = harmony_crm_get_project_detail((string) $project_id);
@@ -2147,18 +2442,6 @@ function harmony_crm_assistant_build_data_context_for_plan(array $plan, string $
         if ($detail_blocks !== []) {
             harmony_crm_assistant_append_section($lines, 'Fiches projets (détail)', $detail_blocks);
         }
-
-        if ($plan['recent_projects'] > 0 && $project_ids === []) {
-            harmony_crm_assistant_append_section(
-                $lines,
-                'Projets récents (aperçu)',
-                harmony_crm_assistant_recent_project_summary_rows($plan['recent_projects'])
-            );
-        }
-    }
-
-    if (in_array('tasks', $plan['domains'], true)) {
-        harmony_crm_assistant_append_section($lines, 'Tâches', harmony_crm_assistant_fetch_task_rows($plan));
     }
 
     if (in_array('finances', $plan['domains'], true) || $plan['finance_month'] !== '') {
@@ -2170,17 +2453,10 @@ function harmony_crm_assistant_build_data_context_for_plan(array $plan, string $
         if ($finance_block !== []) {
             harmony_crm_assistant_append_section($lines, 'Trésorerie', $finance_block);
         }
-    } elseif (
-        function_exists('harmony_crm_current_user_can_view')
-        && harmony_crm_current_user_can_view('finances')
-        && preg_match('/\b(trésorerie|tresorerie|facture|devis|encaisse|impayé|impaye)\b/ui', $message)
-    ) {
-        $treasury_plan = $plan;
-        $treasury_plan['finance_mode'] = 'all';
-        $finance_block = harmony_crm_assistant_fetch_finance_rows($treasury_plan);
-        if ($finance_block !== []) {
-            harmony_crm_assistant_append_section($lines, 'Trésorerie', $finance_block);
-        }
+    }
+
+    if (in_array('tasks', $plan['domains'], true)) {
+        harmony_crm_assistant_append_section($lines, 'Tâches (liste détaillée)', harmony_crm_assistant_fetch_task_rows($plan));
     }
 
     $text = implode("\n", $lines);
@@ -2199,7 +2475,9 @@ Tu réponds en français, de façon claire et concise (listes à puces quand uti
 
 Règles :
 - Tu t’appuies UNIQUEMENT sur le bloc « Données CRM » fourni dans le message utilisateur pour les chiffres, noms, statuts et dates.
-- Ces données ont été récupérées par le serveur WordPress spécifiquement pour la question posée (fiche client complète, champ e-mail dédié, projets, devis/factures et tâches liés — pas l’historique des messages e-mail importés).
+- Ces données ont été récupérées par le serveur WordPress : vue d’ensemble (tableau de bord), contacts, projets, tâches, trésorerie — dans la limite de vos droits et du périmètre visible (pas l’historique des e-mails importés dans la mbox).
+- La section « Vue d’ensemble CRM » et les listes détaillées complètent les fiches ciblées : utilise-les pour les questions globales.
+- Pour les projets, la section « Inventaire projets » liste jusqu’à 150 projets visibles avec un **total** en tête : cite ce total pour « combien de projets » et détaille à partir de cette liste.
 - Si une information n’est pas dans ces données, dis-le honnêtement et indique où la trouver dans l’app (Contacts, Projets, Tâches, Trésorerie).
 - La section « Chiffres calculés par le serveur » contient des totaux fiables (y compris **0 €** s’il n’y a aucune facture sur le mois demandé) : tu dois les citer, ne jamais répondre « je n’ai pas l’information » lorsque ces lignes sont présentes.
 - Les tâches sont rattachées aux **fiches contacts** mais **assignées à des utilisateurs** du CRM (colonne assigné) : pour « les tâches de Prénom Nom » quand c’est un utilisateur, utilise la section Tâches filtrée par assigné, pas la fiche contact.
@@ -2294,9 +2572,7 @@ function harmony_crm_ajax_assistant_chat(): void
         ], 502);
     }
 
-    wp_send_json_success([
-        'reply' => $reply,
-    ]);
+    wp_send_json_success(['reply' => $reply]);
 }
 add_action('wp_ajax_harmony_crm_assistant_chat', 'harmony_crm_ajax_assistant_chat');
 

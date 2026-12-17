@@ -1,1 +1,648 @@
-!function(){var e,t,n,r,o={436:function(e,t,n){"use strict";n.r(t);var r=n(979);ParamsData.oneTrust_id&&n.e(659).then(n.bind(n,659)).then(e=>e.Onetrust()),ParamsData.bug_report_id&&n.e(201).then(n.bind(n,201)).then(e=>e.bugReport()),r.addPlugin({monitor:{name:"visible",create:(e,t)=>({matches:!1,addListener(n){new IntersectionObserver(t=>{this.matches=t.pop().isIntersecting===e,n()}).observe(t)}})},moduleSetName:e=>`./modules/${e}.js`,moduleGetConstructor:e=>e.default,moduleImport:e=>n(920)(`${e}`)}),r.hydrate(document.documentElement)},920:function(e,t,n){var r={"./app":[436,9,[]],"./app.js":[436,9,[]],"./modules/accessBoard":[719,9,[719]],"./modules/accessBoard.js":[719,9,[719]],"./modules/agendaBoard":[545,9,[545]],"./modules/agendaBoard.js":[545,9,[545]],"./modules/bugReport":[201,9,[201]],"./modules/bugReport.js":[201,9,[201]],"./modules/contactsBoard":[862,9,[862]],"./modules/contactsBoard.js":[862,9,[862]],"./modules/crmAssistant":[405,9,[405]],"./modules/crmAssistant.js":[405,9,[405]],"./modules/dashboardBoard":[921,9,[921]],"./modules/dashboardBoard.js":[921,9,[921]],"./modules/financesBoard":[988,9,[106,988]],"./modules/financesBoard.js":[988,9,[106,988]],"./modules/footer":[114,9,[114]],"./modules/footer.js":[114,9,[114]],"./modules/homePage":[285,9,[285]],"./modules/homePage.js":[285,9,[285]],"./modules/markerIo":[511,7,[511]],"./modules/markerIo.js":[511,7,[511]],"./modules/module":[309,9,[309]],"./modules/module.js":[309,9,[309]],"./modules/onetrust":[659,9,[659]],"./modules/onetrust.js":[659,9,[659]],"./modules/organizationsBoard":[153,9,[153]],"./modules/organizationsBoard.js":[153,9,[153]],"./modules/projectsBoard":[619,9,[862,619]],"./modules/projectsBoard.js":[619,9,[862,619]],"./modules/tasksBoard":[935,9,[935]],"./modules/tasksBoard.js":[935,9,[935]],"./utils/harmonyDates":[982,9,[982]],"./utils/harmonyDates.js":[982,9,[982]]};function o(e){try{if(!n.o(r,e))return Promise.resolve().then(function(){var t=new Error("Cannot find module '"+e+"'");throw t.code="MODULE_NOT_FOUND",t})}catch(e){return Promise.reject(e)}var t=r[e],o=t[0];return Promise.all(t[2].map(function(e){return n.e(e)})).then(function(){return n.t(o,16|t[1])})}o.keys=function(){return Object.keys(r)},o.id=920,e.exports=o},979:function(e,t){var n,r,o;r=[t],n=function(e){"use strict";Object.defineProperty(e,"__esModule",{value:!0});var t=function(e,t){if(Array.isArray(e))return e;if(Symbol.iterator in Object(e))return function(e,t){var n=[],r=!0,o=!1,u=void 0;try{for(var a,c=e[Symbol.iterator]();!(r=(a=c.next()).done)&&(n.push(a.value),!t||n.length!==t);r=!0);}catch(e){o=!0,u=e}finally{try{!r&&c.return&&c.return()}finally{if(o)throw u}}return n}(e,t);throw new TypeError("Invalid attempt to destructure non-iterable instance")};function n(e){if(Array.isArray(e)){for(var t=0,n=Array(e.length);t<e.length;t++)n[t]=e[t];return n}return Array.from(e)}function r(e){var n=e.match(u),r=t(n,5),o=r[1],a=r[2];return[r[3],function(e){return void 0===e||"true"===e||"false"!==e&&e}(r[4]),"not"===a,"was"===o]}function o(e){var t=function(e,t){var r=m("moduleGetName",e),o=l("moduleSetName",r),u={destruct:null,mounting:!1},a={alias:r,name:o,element:e,mounted:!1,unmount:function(){u.destruct&&a.mounted&&(f("moduleWillUnmount",a),u.destruct(),a.mounted=!1,f("moduleDidUnmount",a),a.onunmount.apply(e))},mount:function(){if(!a.mounted&&!u.mounting)return u.mounting=!0,f("moduleWillMount",a),m("moduleImport",o).then(function(t){u.destruct=m("moduleGetDestructor",m("moduleGetConstructor",t).apply(void 0,n(m("moduleSetConstructorArguments",o,e)))),u.mounting=!1,a.mounted=!0,f("moduleDidMount",a),a.onmount.apply(e,[a])}).catch(function(t){throw u.mounting=!1,f("moduleDidCatch",t,a),a.onmounterror.apply(e,[t,a]),new Error("Conditioner: "+t)}),a},destroy:function(){f("moduleWillDestroy",a),a.unmount(),f("moduleDidDestroy",a),a.ondestroy.apply(e),t()},onmounterror:function(){},onmount:function(){},onunmount:function(){},ondestroy:function(){}};return a}(e,function(){return o&&o.destroy()}),r=m("moduleGetContext",e),o=r&&function(e,t){var n=c(e,t.element);return n.onchange=function(e){return e?t.mount():t.unmount()},n.start(),n}(r,t);return r?t:t.mount()}var u=/(was)? ?(not)? ?@([a-z]+) ?(.*)?/,a=/(?:was )?(?:not )?@[a-z]+ ?.*?(?:(?= and (?:was )?(?:not )?@[a-z])|$)/g,c=e.monitor=function(e,t){var o={matches:!1,active:!1,onchange:function(){},start:function(){o.active||(o.active=!0,u.forEach(function(e){return e.forEach(function(e){return e.addListener(c)})}),c())},stop:function(){o.active=!1,u.forEach(function(e){return e.forEach(function(e){e.removeListener&&e.removeListener(c)})})},destroy:function(){o.stop(),u.length=0}},u=e.split(" or ").map(function(e){return function(e){return e.match(a).map(r)}(e).map(function(e){return function(e,t,n){return e.invert=t,e.retain=n,e.matched=!1,e}.apply(void 0,[function(e,t,n){return d("monitor").find(function(e){return e.name===t}).create(n,e)}.apply(void 0,[t].concat(n(e)))].concat(n(e.splice(2))))})}),c=function(){var e=u.reduce(function(e,t){return!!e||function(e){return e.reduce(function(e,t){if(!e)return!1;var n=t.invert?!t.matches:t.matches;return n&&(t.matched=!0),!(!t.retain||!t.matched)||n},!0)}(t)},!1);o.matches=e,o.onchange(e)};return o},s=(e.hydrate=function(e){return[].concat(n(m("moduleSelector",e))).map(o)},[]),i=e.addPlugin=function(e){return s.push(e)},d=function(e){return s.filter(function(t){return function(e,t){return-1<e.indexOf(t)}(Object.keys(t),e)}).map(function(t){return t[e]})},f=function(e){for(var t=arguments.length,n=Array(1<t?t-1:0),r=1;r<t;r++)n[r-1]=arguments[r];return d(e).forEach(function(e){return e.apply(void 0,n)})},l=function(e){for(var t=arguments.length,r=Array(1<t?t-1:0),o=1;o<t;o++)r[o-1]=arguments[o];return d(e).reduce(function(e,t){return[t.apply(void 0,n(e))]},r).shift()},m=function(e){for(var t=arguments.length,n=Array(1<t?t-1:0),r=1;r<t;r++)n[r-1]=arguments[r];return d(e).pop().apply(void 0,n)};i({moduleSelector:function(e){return e.querySelectorAll("[data-module]")},moduleGetContext:function(e){return e.dataset.context},moduleImport:function(e){return new Promise(function(t,n){if(self[e])return t(self[e])})},moduleGetConstructor:function(e){return e},moduleGetDestructor:function(e){return e},moduleSetConstructorArguments:function(e,t){return[t]},moduleGetName:function(e){return e.dataset.module},monitor:{name:"media",create:function(e){return self.matchMedia(e)}}})},void 0===(o="function"==typeof n?n.apply(t,r):n)||(e.exports=o)},482:function(){}},u={};function a(e){var t=u[e];if(void 0!==t)return t.exports;var n=u[e]={exports:{}};return o[e].call(n.exports,n,n.exports,a),n.exports}a.m=o,t=Object.getPrototypeOf,a.t=function(n,r){if(1&r&&(n=this(n)),8&r)return n;if("object"==typeof n&&n){if(4&r&&n.__esModule)return n;if(16&r&&"function"==typeof n.then)return n}var o=Object.create(null);a.r(o);var u=Object.create(null);e=e||[null,t({}),t([]),t(t)];for(var c=2&r&&n;("object"==typeof c||"function"==typeof c)&&!~e.indexOf(c);c=t(c))Object.getOwnPropertyNames(c).forEach(function(e){u[e]=function(){return n[e]}});return u.default=function(){return n},a.d(o,u),o},a.d=function(e,t){if(Array.isArray(t))for(var n=0;n<t.length;){var r=t[n++],o=t[n++],u=o?{enumerable:!0,get:o}:{enumerable:!0,value:t[n++]};a.o(e,r)||Object.defineProperty(e,r,u)}else for(var r in t)a.o(t,r)&&!a.o(e,r)&&Object.defineProperty(e,r,{enumerable:!0,get:t[r]})},a.f={},a.e=function(e){return Promise.all(Object.keys(a.f).reduce(function(t,n){return a.f[n](e,t),t},[]))},a.u=function(e){return 659===e?"./js/chunks/0d502818b02cf5d1fdc3.js":201===e?"./js/chunks/372f6e22cea594b35655.js":719===e?"./js/chunks/46c009700d2f175437de.js":545===e?"./js/chunks/ede34f18c2eadfe1bd0d.js":862===e?"./js/chunks/20c54d19ae50f6e3c62b.js":405===e?"./js/chunks/fe560acaaa3274f3f4ea.js":921===e?"./js/chunks/298dd4ca2d3ccaaba581.js":106===e?"./js/chunks/5b7716c2d3c61e75037a.js":988===e?"./js/chunks/7ba7f438d1810741ec4c.js":114===e?"./js/chunks/9c21dc4267101c95c452.js":285===e?"./js/chunks/9e4f712e4292f3f13bdd.js":511===e?"./js/chunks/5ebe1d8cfb8d5c96bd45.js":309===e?"./js/chunks/dac983971ecb212f9c96.js":153===e?"./js/chunks/67498aa48117b2df54ee.js":619===e?"./js/chunks/d156cdb4e85eacf8918c.js":935===e?"./js/chunks/2cfb9350147dfa2c4a2a.js":982===e?"./js/chunks/39916ef29af089d7032e.js":void 0},a.miniCssF=function(e){},a.o=function(e,t){return Object.prototype.hasOwnProperty.call(e,t)},n={},r="wordpress_starter_kit:",a.l=function(e,t,o,u){if(n[e])n[e].push(t);else{var c,s;if(void 0!==o)for(var i=document.getElementsByTagName("script"),d=0;d<i.length;d++){var f=i[d];if(f.getAttribute("src")==e||f.getAttribute("data-webpack")==r+o){c=f;break}}c||(s=!0,(c=document.createElement("script")).charset="utf-8",a.nc&&c.setAttribute("nonce",a.nc),c.setAttribute("data-webpack",r+o),c.src=e),n[e]=[t];var l=function(t,r){c.onerror=c.onload=null,clearTimeout(m);var o=n[e];if(delete n[e],c.parentNode&&c.parentNode.removeChild(c),o&&o.forEach(function(e){return e(r)}),t)return t(r)},m=setTimeout(l.bind(0,0,{type:"timeout",target:c}),12e4);c.onerror=l.bind(0,c.onerror),c.onload=l.bind(0,c.onload),s&&document.head.appendChild(c)}},a.r=function(e){"undefined"!=typeof Symbol&&Symbol.toStringTag&&Object.defineProperty(e,Symbol.toStringTag,{value:"Module"}),Object.defineProperty(e,"__esModule",{value:!0})},a.dn=function(e){var t=Object.getOwnPropertyDescriptor(e,"name");(!t||!t.writable&&t.configurable)&&Object.defineProperty(e,"name",{value:"default",configurable:!0})},a.p="/wp-content/themes/harmony-crm/assets/",function(){var e={524:0};a.f.j=function(t,n){var r=a.o(e,t)?e[t]:void 0;if(0!==r)if(r)n.push(r[2]);else{var o=new Promise(function(n,o){r=e[t]=[n,o]});n.push(r[2]=o);var u=new Error;a.l(a.p+a.u(t),function(n){if(a.o(e,t)&&(0!==(r=e[t])&&(e[t]=void 0),r)){var o=n&&("load"===n.type?"missing":n.type),c=n&&n.target&&n.target.src;u.message="Loading chunk "+t+" failed.\n("+o+": "+c+")",u.name="ChunkLoadError",u.type=o,u.request=c,u.event=n,r[1](u)}},"chunk-"+t,t)}};var t=function(t,n){var r,o,u=n[0],c=n[1],s=n[2],i=0;if(u.some(function(t){return 0!==e[t]})){for(r in c)a.o(c,r)&&(a.m[r]=c[r]);if(s)s(a)}for(t&&t(n);i<u.length;i++)o=u[i],a.o(e,o)&&e[o]&&e[o][0](),e[o]=0},n=Array.isArray(self.webpackChunkwordpress_starter_kit)?self.webpackChunkwordpress_starter_kit:self.webpackChunkwordpress_starter_kit=[];n.forEach(t.bind(null,0)),n.push=t.bind(null,n.push.bind(n))}(),a(482);a(436)}();
+/******/ (function() { // webpackBootstrap
+/******/ 	var __webpack_modules__ = ({
+
+/***/ "./assets/js/app.js":
+/*!**************************!*\
+  !*** ./assets/js/app.js ***!
+  \**************************/
+/***/ (function(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+/* harmony import */ var conditioner_core_conditioner_core_min__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! conditioner-core/conditioner-core.min */ "./node_modules/conditioner-core/conditioner-core.min.js");
+
+
+
+// OneTrust Cookies Consent
+ParamsData.oneTrust_id && __webpack_require__.e(/*! import() */ "assets_js_modules_onetrust_js").then(__webpack_require__.bind(__webpack_require__, /*! ./modules/onetrust */ "./assets/js/modules/onetrust.js")).then(module => module.Onetrust());
+
+// MarkerIo bugReports
+ParamsData.bug_report_id && __webpack_require__.e(/*! import() */ "assets_js_modules_bugReport_js").then(__webpack_require__.bind(__webpack_require__, /*! ./modules/bugReport */ "./assets/js/modules/bugReport.js")).then(module => module.bugReport());
+
+// Conditioner
+conditioner_core_conditioner_core_min__WEBPACK_IMPORTED_MODULE_0__.addPlugin({
+    // the plugin "monitor" hook
+    // use in html : <div data-module="modules/component.js" data-context="@visible true"></div>
+    monitor: {
+        // the name of our monitor, not prefixed with "@"
+        name: 'visible',
+
+        // the monitor factory method, this will create our monitor
+        create: (context, element) => ({
+            // current match state
+            matches: false,
+
+            // called by conditioner to start listening for changes
+            addListener(change) {
+                new IntersectionObserver((entries) => {
+                    // update the matches state
+                    this.matches = entries.pop().isIntersecting === context;
+
+                    // inform conditioner of the new state
+                    change();
+                }).observe(element);
+            },
+        }),
+    },
+
+    // converts module aliases to paths
+    moduleSetName: (name) => `./modules/${name}.js`,
+
+    // get the module constructor
+    moduleGetConstructor: (module) => module.default,
+
+    // override the import (this makes webpack bundle all the dynamically included files as well)
+    // https://webpack.js.org/api/module-methods/#import-
+    // - set to "eager" to create a single chunk for all modules
+    // - set to "lazy" to create a separate chunk for each module
+    moduleImport: (name) => __webpack_require__("./assets/js lazy recursive ^.*$")(`${name}`),
+});
+
+conditioner_core_conditioner_core_min__WEBPACK_IMPORTED_MODULE_0__.hydrate(document.documentElement);
+
+
+/***/ }),
+
+/***/ "./assets/js lazy recursive ^.*$":
+/*!***********************************************!*\
+  !*** ./assets/js/ lazy ^.*$ namespace object ***!
+  \***********************************************/
+/***/ (function(module, __unused_webpack_exports, __webpack_require__) {
+
+var map = {
+	"./app": [
+		"./assets/js/app.js",
+		9,
+		[]
+	],
+	"./app.js": [
+		"./assets/js/app.js",
+		9,
+		[]
+	],
+	"./modules/accessBoard": [
+		"./assets/js/modules/accessBoard.js",
+		9,
+		[
+			"assets_js_modules_accessBoard_js"
+		]
+	],
+	"./modules/accessBoard.js": [
+		"./assets/js/modules/accessBoard.js",
+		9,
+		[
+			"assets_js_modules_accessBoard_js"
+		]
+	],
+	"./modules/agendaBoard": [
+		"./assets/js/modules/agendaBoard.js",
+		9,
+		[
+			"assets_js_modules_agendaBoard_js"
+		]
+	],
+	"./modules/agendaBoard.js": [
+		"./assets/js/modules/agendaBoard.js",
+		9,
+		[
+			"assets_js_modules_agendaBoard_js"
+		]
+	],
+	"./modules/bugReport": [
+		"./assets/js/modules/bugReport.js",
+		9,
+		[
+			"assets_js_modules_bugReport_js"
+		]
+	],
+	"./modules/bugReport.js": [
+		"./assets/js/modules/bugReport.js",
+		9,
+		[
+			"assets_js_modules_bugReport_js"
+		]
+	],
+	"./modules/contactsBoard": [
+		"./assets/js/modules/contactsBoard.js",
+		9,
+		[
+			"assets_js_modules_contactsBoard_js"
+		]
+	],
+	"./modules/contactsBoard.js": [
+		"./assets/js/modules/contactsBoard.js",
+		9,
+		[
+			"assets_js_modules_contactsBoard_js"
+		]
+	],
+	"./modules/crmAssistant": [
+		"./assets/js/modules/crmAssistant.js",
+		9,
+		[
+			"assets_js_modules_crmAssistant_js"
+		]
+	],
+	"./modules/crmAssistant.js": [
+		"./assets/js/modules/crmAssistant.js",
+		9,
+		[
+			"assets_js_modules_crmAssistant_js"
+		]
+	],
+	"./modules/dashboardBoard": [
+		"./assets/js/modules/dashboardBoard.js",
+		9,
+		[
+			"assets_js_modules_dashboardBoard_js"
+		]
+	],
+	"./modules/dashboardBoard.js": [
+		"./assets/js/modules/dashboardBoard.js",
+		9,
+		[
+			"assets_js_modules_dashboardBoard_js"
+		]
+	],
+	"./modules/financesBoard": [
+		"./assets/js/modules/financesBoard.js",
+		9,
+		[
+			"vendors-node_modules_chart_js_dist_chart_js",
+			"assets_js_modules_financesBoard_js"
+		]
+	],
+	"./modules/financesBoard.js": [
+		"./assets/js/modules/financesBoard.js",
+		9,
+		[
+			"vendors-node_modules_chart_js_dist_chart_js",
+			"assets_js_modules_financesBoard_js"
+		]
+	],
+	"./modules/footer": [
+		"./assets/js/modules/footer.js",
+		9,
+		[
+			"assets_js_modules_footer_js"
+		]
+	],
+	"./modules/footer.js": [
+		"./assets/js/modules/footer.js",
+		9,
+		[
+			"assets_js_modules_footer_js"
+		]
+	],
+	"./modules/homePage": [
+		"./assets/js/modules/homePage.js",
+		9,
+		[
+			"assets_js_modules_homePage_js"
+		]
+	],
+	"./modules/homePage.js": [
+		"./assets/js/modules/homePage.js",
+		9,
+		[
+			"assets_js_modules_homePage_js"
+		]
+	],
+	"./modules/markerIo": [
+		"./assets/js/modules/markerIo.js",
+		7,
+		[
+			"assets_js_modules_markerIo_js"
+		]
+	],
+	"./modules/markerIo.js": [
+		"./assets/js/modules/markerIo.js",
+		7,
+		[
+			"assets_js_modules_markerIo_js"
+		]
+	],
+	"./modules/module": [
+		"./assets/js/modules/module.js",
+		9,
+		[
+			"assets_js_modules_module_js"
+		]
+	],
+	"./modules/module.js": [
+		"./assets/js/modules/module.js",
+		9,
+		[
+			"assets_js_modules_module_js"
+		]
+	],
+	"./modules/onetrust": [
+		"./assets/js/modules/onetrust.js",
+		9,
+		[
+			"assets_js_modules_onetrust_js"
+		]
+	],
+	"./modules/onetrust.js": [
+		"./assets/js/modules/onetrust.js",
+		9,
+		[
+			"assets_js_modules_onetrust_js"
+		]
+	],
+	"./modules/organizationsBoard": [
+		"./assets/js/modules/organizationsBoard.js",
+		9,
+		[
+			"assets_js_modules_organizationsBoard_js"
+		]
+	],
+	"./modules/organizationsBoard.js": [
+		"./assets/js/modules/organizationsBoard.js",
+		9,
+		[
+			"assets_js_modules_organizationsBoard_js"
+		]
+	],
+	"./modules/projectsBoard": [
+		"./assets/js/modules/projectsBoard.js",
+		9,
+		[
+			"assets_js_modules_contactsBoard_js",
+			"assets_js_modules_projectsBoard_js"
+		]
+	],
+	"./modules/projectsBoard.js": [
+		"./assets/js/modules/projectsBoard.js",
+		9,
+		[
+			"assets_js_modules_contactsBoard_js",
+			"assets_js_modules_projectsBoard_js"
+		]
+	],
+	"./modules/tasksBoard": [
+		"./assets/js/modules/tasksBoard.js",
+		9,
+		[
+			"assets_js_modules_tasksBoard_js"
+		]
+	],
+	"./modules/tasksBoard.js": [
+		"./assets/js/modules/tasksBoard.js",
+		9,
+		[
+			"assets_js_modules_tasksBoard_js"
+		]
+	],
+	"./utils/harmonyDates": [
+		"./assets/js/utils/harmonyDates.js",
+		9,
+		[
+			"assets_js_utils_harmonyDates_js"
+		]
+	],
+	"./utils/harmonyDates.js": [
+		"./assets/js/utils/harmonyDates.js",
+		9,
+		[
+			"assets_js_utils_harmonyDates_js"
+		]
+	]
+};
+function webpackAsyncContext(req) {
+	try {
+		if(!__webpack_require__.o(map, req)) {
+			return Promise.resolve().then(function() {
+	var e = new Error("Cannot find module '" + req + "'");
+	e.code = 'MODULE_NOT_FOUND';
+	throw e;
+});
+		}
+	} catch(err) {
+		return Promise.reject(err);
+	}
+
+	var ids = map[req], id = ids[0];
+	return Promise.all(ids[2].map(function(id) { return __webpack_require__.e(id); })).then(function() { return __webpack_require__.t(id, ids[1] | 16); });
+}
+webpackAsyncContext.keys = function() { return Object.keys(map); };
+webpackAsyncContext.id = "./assets/js lazy recursive ^.*$";
+module.exports = webpackAsyncContext;
+
+/***/ }),
+
+/***/ "./node_modules/conditioner-core/conditioner-core.min.js":
+/*!***************************************************************!*\
+  !*** ./node_modules/conditioner-core/conditioner-core.min.js ***!
+  \***************************************************************/
+/***/ (function(module, exports) {
+
+var __WEBPACK_AMD_DEFINE_FACTORY__, __WEBPACK_AMD_DEFINE_ARRAY__, __WEBPACK_AMD_DEFINE_RESULT__;/* conditioner-core 2.3.3 */
+!function(n,t){if(true)!(__WEBPACK_AMD_DEFINE_ARRAY__ = [exports], __WEBPACK_AMD_DEFINE_FACTORY__ = (t),
+		__WEBPACK_AMD_DEFINE_RESULT__ = (typeof __WEBPACK_AMD_DEFINE_FACTORY__ === 'function' ?
+		(__WEBPACK_AMD_DEFINE_FACTORY__.apply(exports, __WEBPACK_AMD_DEFINE_ARRAY__)) : __WEBPACK_AMD_DEFINE_FACTORY__),
+		__WEBPACK_AMD_DEFINE_RESULT__ !== undefined && (module.exports = __WEBPACK_AMD_DEFINE_RESULT__));else // removed by dead control flow
+{ var e; }}(this,function(n){"use strict";Object.defineProperty(n,"__esModule",{value:!0});var u=function(n,t){if(Array.isArray(n))return n;if(Symbol.iterator in Object(n))return function(n,t){var e=[],r=!0,o=!1,u=void 0;try{for(var i,c=n[Symbol.iterator]();!(r=(i=c.next()).done)&&(e.push(i.value),!t||e.length!==t);r=!0);}catch(n){o=!0,u=n}finally{try{!r&&c.return&&c.return()}finally{if(o)throw u}}return e}(n,t);throw new TypeError("Invalid attempt to destructure non-iterable instance")};function i(n){if(Array.isArray(n)){for(var t=0,e=Array(n.length);t<n.length;t++)e[t]=n[t];return e}return Array.from(n)}function c(n){var t=n.match(a),e=u(t,5),r=e[1],o=e[2];return[e[3],function(n){return void 0===n||"true"===n||"false"!==n&&n}(e[4]),"not"===o,"was"===r]}function t(n){var t=function(t,n){var e=s("moduleGetName",t),r=l("moduleSetName",e),o={destruct:null,mounting:!1},u={alias:e,name:r,element:t,mounted:!1,unmount:function(){o.destruct&&u.mounted&&(d("moduleWillUnmount",u),o.destruct(),u.mounted=!1,d("moduleDidUnmount",u),u.onunmount.apply(t))},mount:function(){if(!u.mounted&&!o.mounting)return o.mounting=!0,d("moduleWillMount",u),s("moduleImport",r).then(function(n){o.destruct=s("moduleGetDestructor",s("moduleGetConstructor",n).apply(void 0,i(s("moduleSetConstructorArguments",r,t)))),o.mounting=!1,u.mounted=!0,d("moduleDidMount",u),u.onmount.apply(t,[u])}).catch(function(n){throw o.mounting=!1,d("moduleDidCatch",n,u),u.onmounterror.apply(t,[n,u]),new Error("Conditioner: "+n)}),u},destroy:function(){d("moduleWillDestroy",u),u.unmount(),d("moduleDidDestroy",u),u.ondestroy.apply(t),n()},onmounterror:function(){},onmount:function(){},onunmount:function(){},ondestroy:function(){}};return u}(n,function(){return r&&r.destroy()}),e=s("moduleGetContext",n),r=e&&function(n,t){var e=o(n,t.element);return e.onchange=function(n){return n?t.mount():t.unmount()},e.start(),e}(e,t);return e?t:t.mount()}var a=/(was)? ?(not)? ?@([a-z]+) ?(.*)?/,f=/(?:was )?(?:not )?@[a-z]+ ?.*?(?:(?= and (?:was )?(?:not )?@[a-z])|$)/g,o=n.monitor=function(n,t){var e={matches:!1,active:!1,onchange:function(){},start:function(){e.active||(e.active=!0,r.forEach(function(n){return n.forEach(function(n){return n.addListener(o)})}),o())},stop:function(){e.active=!1,r.forEach(function(n){return n.forEach(function(n){n.removeListener&&n.removeListener(o)})})},destroy:function(){e.stop(),r.length=0}},r=n.split(" or ").map(function(n){return function(n){return n.match(f).map(c)}(n).map(function(n){return function(n,t,e){return n.invert=t,n.retain=e,n.matched=!1,n}.apply(void 0,[function(n,t,e){return m("monitor").find(function(n){return n.name===t}).create(e,n)}.apply(void 0,[t].concat(i(n)))].concat(i(n.splice(2))))})}),o=function(){var n=r.reduce(function(n,t){return!!n||function(n){return n.reduce(function(n,t){if(!n)return!1;var e=t.invert?!t.matches:t.matches;return e&&(t.matched=!0),!(!t.retain||!t.matched)||e},!0)}(t)},!1);e.matches=n,e.onchange(n)};return e},e=(n.hydrate=function(n){return[].concat(i(s("moduleSelector",n))).map(t)},[]),r=n.addPlugin=function(n){return e.push(n)},m=function(t){return e.filter(function(n){return function(n,t){return-1<n.indexOf(t)}(Object.keys(n),t)}).map(function(n){return n[t]})},d=function(n){for(var t=arguments.length,e=Array(1<t?t-1:0),r=1;r<t;r++)e[r-1]=arguments[r];return m(n).forEach(function(n){return n.apply(void 0,e)})},l=function(n){for(var t=arguments.length,e=Array(1<t?t-1:0),r=1;r<t;r++)e[r-1]=arguments[r];return m(n).reduce(function(n,t){return[t.apply(void 0,i(n))]},e).shift()},s=function(n){for(var t=arguments.length,e=Array(1<t?t-1:0),r=1;r<t;r++)e[r-1]=arguments[r];return m(n).pop().apply(void 0,e)};r({moduleSelector:function(n){return n.querySelectorAll("[data-module]")},moduleGetContext:function(n){return n.dataset.context},moduleImport:function(e){return new Promise(function(n,t){if(self[e])return n(self[e])})},moduleGetConstructor:function(n){return n},moduleGetDestructor:function(n){return n},moduleSetConstructorArguments:function(n,t){return[t]},moduleGetName:function(n){return n.dataset.module},monitor:{name:"media",create:function(n){return self.matchMedia(n)}}})});
+
+/***/ }),
+
+/***/ "./assets/scss/app.scss":
+/*!******************************!*\
+  !*** ./assets/scss/app.scss ***!
+  \******************************/
+/***/ (function(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+// extracted by mini-css-extract-plugin
+
+
+/***/ })
+
+/******/ 	});
+/************************************************************************/
+/******/ 	// The module cache
+/******/ 	var __webpack_module_cache__ = {};
+/******/ 	
+/******/ 	// The require function
+/******/ 	function __webpack_require__(moduleId) {
+/******/ 		// Check if module is in cache
+/******/ 		var cachedModule = __webpack_module_cache__[moduleId];
+/******/ 		if (cachedModule !== undefined) {
+/******/ 			return cachedModule.exports;
+/******/ 		}
+/******/ 		// Create a new module (and put it into the cache)
+/******/ 		var module = __webpack_module_cache__[moduleId] = {
+/******/ 			// no module.id needed
+/******/ 			// no module.loaded needed
+/******/ 			exports: {}
+/******/ 		};
+/******/ 	
+/******/ 		// Execute the module function
+/******/ 		if (!(moduleId in __webpack_modules__)) {
+/******/ 			delete __webpack_module_cache__[moduleId];
+/******/ 			var e = new Error("Cannot find module '" + moduleId + "'");
+/******/ 			e.code = 'MODULE_NOT_FOUND';
+/******/ 			throw e;
+/******/ 		}
+/******/ 		__webpack_modules__[moduleId].call(module.exports, module, module.exports, __webpack_require__);
+/******/ 	
+/******/ 		// Return the exports of the module
+/******/ 		return module.exports;
+/******/ 	}
+/******/ 	
+/******/ 	// expose the modules object (__webpack_modules__)
+/******/ 	__webpack_require__.m = __webpack_modules__;
+/******/ 	
+/************************************************************************/
+/******/ 	/* webpack/runtime/create fake namespace object */
+/******/ 	!function() {
+/******/ 		var getProto = Object.getPrototypeOf;
+/******/ 		var leafPrototypes;
+/******/ 		// create a fake namespace object
+/******/ 		// mode & 1: value is a module id, require it
+/******/ 		// mode & 2: merge all properties of value into the ns
+/******/ 		// mode & 4: return value when already ns object
+/******/ 		// mode & 16: return value when it's Promise-like
+/******/ 		// mode & 8|1: behave like require
+/******/ 		__webpack_require__.t = function(value, mode) {
+/******/ 			if(mode & 1) value = this(value);
+/******/ 			if(mode & 8) return value;
+/******/ 			if(typeof value === 'object' && value) {
+/******/ 				if((mode & 4) && value.__esModule) return value;
+/******/ 				if((mode & 16) && typeof value.then === 'function') return value;
+/******/ 			}
+/******/ 			var ns = Object.create(null);
+/******/ 			__webpack_require__.r(ns);
+/******/ 			var def = Object.create(null);
+/******/ 			leafPrototypes = leafPrototypes || [null, getProto({}), getProto([]), getProto(getProto)];
+/******/ 			for(var current = mode & 2 && value; (typeof current == 'object' || typeof current == 'function') && !~leafPrototypes.indexOf(current); current = getProto(current)) {
+/******/ 				Object.getOwnPropertyNames(current).forEach(function(key) { def[key] = function() { return value[key]; }; });
+/******/ 			}
+/******/ 			def['default'] = function() { return value; };
+/******/ 			__webpack_require__.d(ns, def);
+/******/ 			return ns;
+/******/ 		};
+/******/ 	}();
+/******/ 	
+/******/ 	/* webpack/runtime/define property getters */
+/******/ 	// define getter/value functions for harmony exports
+/******/ 	__webpack_require__.d = function(exports, definition) {
+/******/ 		for(var key in definition) {
+/******/ 			if(__webpack_require__.o(definition, key) && !__webpack_require__.o(exports, key)) {
+/******/ 				Object.defineProperty(exports, key, { enumerable: true, get: definition[key] });
+/******/ 			}
+/******/ 		}
+/******/ 	};
+/******/ 	
+/******/ 	/* webpack/runtime/ensure chunk */
+/******/ 	__webpack_require__.f = {};
+/******/ 	// This file contains only the entry chunk.
+/******/ 	// The chunk loading function for additional chunks
+/******/ 	__webpack_require__.e = function(chunkId) {
+/******/ 		return Promise.all(Object.keys(__webpack_require__.f).reduce(function(promises, key) {
+/******/ 			__webpack_require__.f[key](chunkId, promises);
+/******/ 			return promises;
+/******/ 		}, []));
+/******/ 	};
+/******/ 	
+/******/ 	/* webpack/runtime/get javascript chunk filename */
+/******/ 	// This function allow to reference async chunks
+/******/ 	__webpack_require__.u = function(chunkId) {
+/******/ 		// return url for filenames not based on template
+/******/ 		if (chunkId === "assets_js_modules_onetrust_js") return "./js/chunks/50968c5b07fa0b34cd5c.js";
+/******/ 		if (chunkId === "assets_js_modules_bugReport_js") return "./js/chunks/9bea80fa24832304885a.js";
+/******/ 		if (chunkId === "assets_js_modules_accessBoard_js") return "./js/chunks/cb1443201eb1a863ed2d.js";
+/******/ 		if (chunkId === "assets_js_modules_agendaBoard_js") return "./js/chunks/3ff245d5bc62c1f6be76.js";
+/******/ 		if (chunkId === "assets_js_modules_contactsBoard_js") return "./js/chunks/2f590088aa620c97d700.js";
+/******/ 		if (chunkId === "assets_js_modules_crmAssistant_js") return "./js/chunks/cb47bedbb03f88d5ac21.js";
+/******/ 		if (chunkId === "assets_js_modules_dashboardBoard_js") return "./js/chunks/1c1b8c430ef720a57a3b.js";
+/******/ 		if (chunkId === "vendors-node_modules_chart_js_dist_chart_js") return "./js/chunks/a58664faefaaa92e2fa2.js";
+/******/ 		if (chunkId === "assets_js_modules_financesBoard_js") return "./js/chunks/a082b07eb0dda47cbb4d.js";
+/******/ 		if (chunkId === "assets_js_modules_footer_js") return "./js/chunks/eb2ece7c052bcb7359f0.js";
+/******/ 		if (chunkId === "assets_js_modules_homePage_js") return "./js/chunks/4fce8abdb17614f949f5.js";
+/******/ 		if (chunkId === "assets_js_modules_markerIo_js") return "./js/chunks/7497504d037514000839.js";
+/******/ 		if (chunkId === "assets_js_modules_module_js") return "./js/chunks/6254e9670147f3f96e39.js";
+/******/ 		if (chunkId === "assets_js_modules_organizationsBoard_js") return "./js/chunks/87886768e6ab61619096.js";
+/******/ 		if (chunkId === "assets_js_modules_projectsBoard_js") return "./js/chunks/c869d61c70c5a5b2fa6a.js";
+/******/ 		if (chunkId === "assets_js_modules_tasksBoard_js") return "./js/chunks/90d28174a16e9fbd980a.js";
+/******/ 		if (chunkId === "assets_js_utils_harmonyDates_js") return "./js/chunks/4911b4aa0fd44f8e02e0.js";
+/******/ 		// return url for filenames based on template
+/******/ 		return undefined;
+/******/ 	};
+/******/ 	
+/******/ 	/* webpack/runtime/get mini-css chunk filename */
+/******/ 	// This function allow to reference async chunks
+/******/ 	__webpack_require__.miniCssF = function(chunkId) { return undefined; };
+/******/ 	
+/******/ 	/* webpack/runtime/hasOwnProperty shorthand */
+/******/ 	__webpack_require__.o = function(obj, prop) { return Object.prototype.hasOwnProperty.call(obj, prop); };
+/******/ 	
+/******/ 	/* webpack/runtime/load script */
+/******/ 	!function() {
+/******/ 		var inProgress = {};
+/******/ 		var dataWebpackPrefix = "wordpress_starter_kit:";
+/******/ 		// loadScript function to load a script via script tag
+/******/ 		__webpack_require__.l = function(url, done, key, chunkId) {
+/******/ 			if(inProgress[url]) { inProgress[url].push(done); return; }
+/******/ 			var script, needAttach;
+/******/ 			if(key !== undefined) {
+/******/ 				var scripts = document.getElementsByTagName("script");
+/******/ 				for(var i = 0; i < scripts.length; i++) {
+/******/ 					var s = scripts[i];
+/******/ 					if(s.getAttribute("src") == url || s.getAttribute("data-webpack") == dataWebpackPrefix + key) { script = s; break; }
+/******/ 				}
+/******/ 			}
+/******/ 			if(!script) {
+/******/ 				needAttach = true;
+/******/ 				script = document.createElement('script');
+/******/ 		
+/******/ 				script.charset = 'utf-8';
+/******/ 				if (__webpack_require__.nc) {
+/******/ 					script.setAttribute("nonce", __webpack_require__.nc);
+/******/ 				}
+/******/ 				script.setAttribute("data-webpack", dataWebpackPrefix + key);
+/******/ 		
+/******/ 				script.src = url;
+/******/ 			}
+/******/ 			inProgress[url] = [done];
+/******/ 			var onScriptComplete = function(prev, event) {
+/******/ 				// avoid mem leaks in IE.
+/******/ 				script.onerror = script.onload = null;
+/******/ 				clearTimeout(timeout);
+/******/ 				var doneFns = inProgress[url];
+/******/ 				delete inProgress[url];
+/******/ 				script.parentNode && script.parentNode.removeChild(script);
+/******/ 				doneFns && doneFns.forEach(function(fn) { return fn(event); });
+/******/ 				if(prev) return prev(event);
+/******/ 			}
+/******/ 			var timeout = setTimeout(onScriptComplete.bind(0, 0, { type: 'timeout', target: script }), 120000);
+/******/ 			script.onerror = onScriptComplete.bind(0, script.onerror);
+/******/ 			script.onload = onScriptComplete.bind(0, script.onload);
+/******/ 			needAttach && document.head.appendChild(script);
+/******/ 		};
+/******/ 	}();
+/******/ 	
+/******/ 	/* webpack/runtime/make namespace object */
+/******/ 	// define __esModule on exports
+/******/ 	__webpack_require__.r = function(exports) {
+/******/ 		if(typeof Symbol !== 'undefined' && Symbol.toStringTag) {
+/******/ 			Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
+/******/ 		}
+/******/ 		Object.defineProperty(exports, '__esModule', { value: true });
+/******/ 	};
+/******/ 	
+/******/ 	/* webpack/runtime/set anonymous default export name */
+/******/ 	// set .name for anonymous default exports per ES spec
+/******/ 	// skipped when the property is non-configurable (pre-ES2015 engines),
+/******/ 	// where Object.defineProperty would throw
+/******/ 	__webpack_require__.dn = function(x) {
+/******/ 		var descriptor = Object.getOwnPropertyDescriptor(x, "name");
+/******/ 		if (!descriptor || (!descriptor.writable && descriptor.configurable)) Object.defineProperty(x, "name", { value: "default", configurable: true });
+/******/ 	};
+/******/ 	
+/******/ 	/* webpack/runtime/publicPath */
+/******/ 	__webpack_require__.p = "/wp-content/themes/harmony-crm/assets/";
+/******/ 	
+/******/ 	/* webpack/runtime/jsonp chunk loading */
+/******/ 	!function() {
+/******/ 		// no baseURI
+/******/ 		
+/******/ 		// object to store loaded and loading chunks
+/******/ 		// undefined = chunk not loaded, null = chunk preloaded/prefetched
+/******/ 		// [resolve, reject, Promise] = chunk loading, 0 = chunk loaded
+/******/ 		var installedChunks = {
+/******/ 			"app": 0
+/******/ 		};
+/******/ 		
+/******/ 		__webpack_require__.f.j = function(chunkId, promises) {
+/******/ 				// JSONP chunk loading for javascript
+/******/ 				var installedChunkData = __webpack_require__.o(installedChunks, chunkId) ? installedChunks[chunkId] : undefined;
+/******/ 				if(installedChunkData !== 0) { // 0 means "already installed".
+/******/ 		
+/******/ 					// a Promise means "currently loading".
+/******/ 					if(installedChunkData) {
+/******/ 						promises.push(installedChunkData[2]);
+/******/ 					} else {
+/******/ 						if(true) { // all chunks have JS
+/******/ 							// setup Promise in chunk cache
+/******/ 							var promise = new Promise(function(resolve, reject) { installedChunkData = installedChunks[chunkId] = [resolve, reject]; });
+/******/ 							promises.push(installedChunkData[2] = promise);
+/******/ 		
+/******/ 							// create error before stack unwound to get useful stacktrace later
+/******/ 							var error = new Error();
+/******/ 							var loadingEnded = function(event) {
+/******/ 								if(__webpack_require__.o(installedChunks, chunkId)) {
+/******/ 									installedChunkData = installedChunks[chunkId];
+/******/ 									if(installedChunkData !== 0) installedChunks[chunkId] = undefined;
+/******/ 									if(installedChunkData) {
+/******/ 										var errorType = event && (event.type === 'load' ? 'missing' : event.type);
+/******/ 										var realSrc = event && event.target && event.target.src;
+/******/ 										error.message = 'Loading chunk ' + chunkId + ' failed.\n(' + errorType + ': ' + realSrc + ')';
+/******/ 										error.name = 'ChunkLoadError';
+/******/ 										error.type = errorType;
+/******/ 										error.request = realSrc;
+/******/ 										error.event = event;
+/******/ 										installedChunkData[1](error);
+/******/ 									}
+/******/ 								}
+/******/ 							};
+/******/ 							__webpack_require__.l(__webpack_require__.p + __webpack_require__.u(chunkId), loadingEnded, "chunk-" + chunkId, chunkId);
+/******/ 						}
+/******/ 					}
+/******/ 				}
+/******/ 		};
+/******/ 		
+/******/ 		// no prefetching
+/******/ 		
+/******/ 		// no preloaded
+/******/ 		
+/******/ 		// no HMR
+/******/ 		
+/******/ 		// no HMR manifest
+/******/ 		
+/******/ 		// no on chunks loaded
+/******/ 		
+/******/ 		// install a JSONP callback for chunk loading
+/******/ 		var webpackJsonpCallback = function(parentChunkLoadingFunction, data) {
+/******/ 			var chunkIds = data[0];
+/******/ 			var moreModules = data[1];
+/******/ 			var runtime = data[2];
+/******/ 			// add "moreModules" to the modules object,
+/******/ 			// then flag all "chunkIds" as loaded and fire callback
+/******/ 			var moduleId, chunkId, i = 0;
+/******/ 			if(chunkIds.some(function(id) { return installedChunks[id] !== 0; })) {
+/******/ 				for(moduleId in moreModules) {
+/******/ 					if(__webpack_require__.o(moreModules, moduleId)) {
+/******/ 						__webpack_require__.m[moduleId] = moreModules[moduleId];
+/******/ 					}
+/******/ 				}
+/******/ 				if(runtime) var result = runtime(__webpack_require__);
+/******/ 			}
+/******/ 			if(parentChunkLoadingFunction) parentChunkLoadingFunction(data);
+/******/ 			for(;i < chunkIds.length; i++) {
+/******/ 				chunkId = chunkIds[i];
+/******/ 				if(__webpack_require__.o(installedChunks, chunkId) && installedChunks[chunkId]) {
+/******/ 					installedChunks[chunkId][0]();
+/******/ 				}
+/******/ 				installedChunks[chunkId] = 0;
+/******/ 			}
+/******/ 		
+/******/ 		}
+/******/ 		
+/******/ 		var chunkLoadingGlobal = Array.isArray(self["webpackChunkwordpress_starter_kit"]) ? self["webpackChunkwordpress_starter_kit"] : (self["webpackChunkwordpress_starter_kit"] = []);
+/******/ 		chunkLoadingGlobal.forEach(webpackJsonpCallback.bind(null, 0));
+/******/ 		chunkLoadingGlobal.push = webpackJsonpCallback.bind(null, chunkLoadingGlobal.push.bind(chunkLoadingGlobal));
+/******/ 	}();
+/******/ 	
+/************************************************************************/
+/******/ 	
+/******/ 	// startup
+/******/ 	// Load entry module and return exports
+/******/ 	__webpack_require__("./assets/scss/app.scss");
+/******/ 	// This entry module is referenced by other modules so it can't be inlined
+/******/ 	var __webpack_exports__ = __webpack_require__("./assets/js/app.js");
+/******/ 	
+/******/ })()
+;
+//# sourceMappingURL=app.js.map

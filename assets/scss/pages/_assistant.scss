@@ -494,7 +494,10 @@
 
 .crm-assistant__form-footer {
     display: flex;
+    flex-wrap: wrap;
+    align-items: center;
     justify-content: center;
+    gap: 0.35rem 0.75rem;
     padding: 0 0.85rem 0.75rem;
 }
 

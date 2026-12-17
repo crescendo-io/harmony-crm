@@ -1,0 +1,1 @@
+{"version":3,"file":"./js/chunks/eb2ece7c052bcb7359f0.js","mappings":";;;;;;;;;;AAAA,+DAAe;AACf;AACA,CAAC;AAAA,uD","sources":["webpack://wordpress_starter_kit/./assets/js/modules/footer.js"],"sourcesContent":["export default footer => {\n  \n};"],"names":[],"sourceRoot":""}
