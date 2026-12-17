@@ -1864,9 +1864,16 @@ export default function contactsBoard(board) {
             const li = document.createElement('li');
             li.className = 'finances-picker__item finances-embed__picker-item';
             const kind = doc.type === 'invoice' ? 'Facture' : 'Devis';
+            const kindModifier = doc.type === 'invoice' ? 'invoice' : 'quote';
             const amount = doc.type === 'invoice' ? (doc.amount_ttc_label || '') : (doc.amount_ht_label || '');
-            const parts = [kind, doc.reference || '', amount].filter(Boolean);
-            li.textContent = parts.join(' · ');
+            const ref = escapeHtml(doc.reference || '—');
+            const title = escapeHtml(String(doc.title || '').trim());
+            const amountHtml = amount ? escapeHtml(amount) : '';
+            li.innerHTML = `<span class="finances-embed__picker-row">
+                <span class="finances-embed__doc-kind finances-embed__doc-kind--${kindModifier}">${kind}</span>
+                <strong class="finances-embed__picker-ref">${ref}</strong>
+                ${amountHtml ? `<span class="finances-embed__picker-amount">${amountHtml}</span>` : ''}
+            </span>${title ? `<span class="finances-embed__picker-title">${title}</span>` : ''}`;
             li.addEventListener('mousedown', async (e) => {
                 e.preventDefault();
                 try {

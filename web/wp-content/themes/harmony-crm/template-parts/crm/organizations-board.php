@@ -175,6 +175,18 @@ $first_contact_stage = harmony_crm_get_first_pipeline_stage_slug();
                                 <h3 class="contact-overview__label"><?php esc_html_e('Contacts liés', 'default'); ?></h3>
                                 <p class="contact-overview__value contact-overview__value--lg" data-organization-overview-contacts>—</p>
                             </div>
+                            <?php if ($can_view_finances) : ?>
+                                <div class="contact-overview__card">
+                                    <h3 class="contact-overview__label"><?php esc_html_e('Budget', 'default'); ?></h3>
+                                    <p class="contact-overview__value" data-organization-overview-budget>—</p>
+                                    <p class="contact-overview__meta" data-organization-overview-budget-meta><?php esc_html_e('Total HT des devis rattachés', 'default'); ?></p>
+                                </div>
+                                <div class="contact-overview__card">
+                                    <h3 class="contact-overview__label"><?php esc_html_e('Total factures', 'default'); ?></h3>
+                                    <p class="contact-overview__value" data-organization-overview-invoices-total>—</p>
+                                    <p class="contact-overview__meta"><?php esc_html_e('Montant TTC cumulé', 'default'); ?></p>
+                                </div>
+                            <?php endif; ?>
                             <div class="contact-overview__card">
                                 <h3 class="contact-overview__label"><?php esc_html_e('Domaine e-mail', 'default'); ?></h3>
                                 <p class="contact-overview__value" data-organization-overview-domain>—</p>
@@ -297,14 +309,15 @@ $first_contact_stage = harmony_crm_get_first_pipeline_stage_slug();
 
                 <?php if ($can_view_finances) : ?>
                     <section class="contact-tab-panel" role="tabpanel" aria-labelledby="organization-tab-finances" data-organization-tab-panel="finances" hidden>
-                        <div class="finances-embed" data-organization-finances-embed>
-                            <p class="finances-embed__intro"><?php esc_html_e('Devis et factures rattachés à cette organisation.', 'default'); ?></p>
-                            <p class="finances-embed__status" data-organization-finances-status hidden></p>
+                        <div class="finances-embed finances-embed--contact" data-organization-finances-embed>
+                            <p class="finances-embed__status" data-organization-finances-status hidden role="status"></p>
                             <div class="finances-embed__lists" data-organization-finances-lists hidden></div>
-                            <p class="finances-embed__empty" data-organization-finances-empty hidden><?php esc_html_e('Aucun document pour cette organisation.', 'default'); ?></p>
-                            <p class="finances-embed__link-wrap">
-                                <a class="crm-modal__btn crm-modal__btn--ghost" href="<?php echo esc_url(harmony_crm_get_finances_page_url()); ?>"><?php esc_html_e('Ouvrir la trésorerie', 'default'); ?></a>
+                            <p class="finances-embed__empty finances-embed__empty--panel" data-organization-finances-empty hidden>
+                                <?php esc_html_e('Aucun devis ni facture pour cette organisation.', 'default'); ?>
                             </p>
+                            <div class="finances-embed__footer">
+                                <a class="crm-modal__btn crm-modal__btn--ghost" href="<?php echo esc_url(harmony_crm_get_finances_page_url()); ?>"><?php esc_html_e('Ouvrir la trésorerie', 'default'); ?></a>
+                            </div>
                         </div>
                     </section>
                 <?php endif; ?>

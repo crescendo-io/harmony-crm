@@ -35,6 +35,9 @@ export default function organizationsBoard(board) {
     const overviewSector = detailModal?.querySelector('[data-organization-overview-sector]');
     const overviewCity = detailModal?.querySelector('[data-organization-overview-city]');
     const overviewNotes = detailModal?.querySelector('[data-organization-overview-notes]');
+    const overviewBudget = detailModal?.querySelector('[data-organization-overview-budget]');
+    const overviewBudgetMeta = detailModal?.querySelector('[data-organization-overview-budget-meta]');
+    const overviewInvoicesTotal = detailModal?.querySelector('[data-organization-overview-invoices-total]');
 
     const contactsList = detailModal?.querySelector('[data-organization-contacts-list]');
     const contactsEmpty = detailModal?.querySelector('[data-organization-contacts-empty]');
@@ -74,6 +77,12 @@ export default function organizationsBoard(board) {
     let mailExchangesLoadedForId = '';
     let orgFinancesLoadToken = 0;
     let orgFinancesLoadedForId = '';
+    let cachedFinanceOverviewTotals = {
+        quotesCount: 0,
+        quotesHtLabel: '',
+        invoicesCount: 0,
+        invoicesTtcLabel: '',
+    };
     let mailExchangesLoadToken = 0;
     let activeTab = 'overview';
 
@@ -587,8 +596,84 @@ export default function organizationsBoard(board) {
         resetOrganizationContactCreateForm();
     };
 
+    const formatEurosFromCents = (cents) => {
+        const value = Math.max(0, Number(cents) || 0) / 100;
+        return new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' }).format(value);
+    };
+
+    const sumFinanceOverviewTotals = (quotes, invoices) => {
+        const quoteList = Array.isArray(quotes) ? quotes : [];
+        const invoiceList = Array.isArray(invoices) ? invoices : [];
+        let quotesHtCents = 0;
+        quoteList.forEach((doc) => {
+            quotesHtCents += Math.max(0, Number(doc?.amount_ht_cents) || 0);
+        });
+        let invoicesTtcCents = 0;
+        invoiceList.forEach((doc) => {
+            invoicesTtcCents += Math.max(0, Number(doc?.amount_ttc_cents) || 0);
+        });
+        return {
+            quotesCount: quoteList.length,
+            quotesHtLabel: quoteList.length > 0 ? formatEurosFromCents(quotesHtCents) : '',
+            invoicesCount: invoiceList.length,
+            invoicesTtcLabel: invoiceList.length > 0 ? formatEurosFromCents(invoicesTtcCents) : '',
+        };
+    };
+
+    const setFinanceOverviewTotalsFromOrganization = (org) => {
+        cachedFinanceOverviewTotals = {
+            quotesCount: Math.max(0, Number(org?.quotes_count) || 0),
+            quotesHtLabel: String(org?.quotes_total_ht_label || '').trim(),
+            invoicesCount: Math.max(0, Number(org?.invoices_count) || 0),
+            invoicesTtcLabel: String(org?.invoices_total_ttc_label || '').trim(),
+        };
+    };
+
+    const syncOrganizationOverviewBudget = () => {
+        if (!canViewFinances) {
+            return;
+        }
+        const { quotesCount, quotesHtLabel } = cachedFinanceOverviewTotals;
+        if (overviewBudget instanceof HTMLElement) {
+            overviewBudget.textContent = quotesCount > 0 && quotesHtLabel ? quotesHtLabel : '—';
+        }
+        if (overviewBudgetMeta instanceof HTMLElement) {
+            if (quotesCount > 0) {
+                overviewBudgetMeta.textContent = quotesCount === 1
+                    ? 'Total HT des devis rattachés · 1 devis'
+                    : `Total HT des devis rattachés · ${quotesCount} devis`;
+            } else {
+                overviewBudgetMeta.textContent = 'Total HT des devis rattachés';
+            }
+        }
+    };
+
+    const applyFinanceOverviewToDom = () => {
+        if (!canViewFinances) {
+            return;
+        }
+        const { invoicesCount, invoicesTtcLabel } = cachedFinanceOverviewTotals;
+        if (overviewInvoicesTotal instanceof HTMLElement) {
+            if (invoicesCount > 0 && invoicesTtcLabel) {
+                overviewInvoicesTotal.textContent = invoicesCount === 1
+                    ? `${invoicesTtcLabel} · 1 facture`
+                    : `${invoicesTtcLabel} · ${invoicesCount} factures`;
+            } else {
+                overviewInvoicesTotal.textContent = '—';
+            }
+        }
+        syncOrganizationOverviewBudget();
+    };
+
     const resetOrgFinancesPanel = () => {
         orgFinancesLoadedForId = '';
+        cachedFinanceOverviewTotals = {
+            quotesCount: 0,
+            quotesHtLabel: '',
+            invoicesCount: 0,
+            invoicesTtcLabel: '',
+        };
+        applyFinanceOverviewToDom();
         if (orgFinancesLists instanceof HTMLElement) {
             orgFinancesLists.hidden = true;
             orgFinancesLists.innerHTML = '';
@@ -602,18 +687,89 @@ export default function organizationsBoard(board) {
         }
     };
 
+    const orgFinanceDocMetaParts = (doc, kind) => {
+        const parts = [];
+        const dateKey = kind === 'quote' ? 'sent_date' : 'issue_date';
+        const dateLabel = financeDocDateLabel(doc, dateKey);
+        if (dateLabel && dateLabel !== '—') {
+            parts.push(dateLabel);
+        }
+        const amount = kind === 'quote' ? (doc.amount_ht_label || '') : (doc.amount_ttc_label || '');
+        if (amount) {
+            parts.push(amount);
+        }
+        if (kind === 'invoice' && doc.balance_label) {
+            parts.push(`Solde ${doc.balance_label}`);
+        }
+
+        return parts;
+    };
+
+    const buildFinanceDocumentDetailUrl = (documentId) => {
+        const financesUrl = String(ParamsData?.finances_page_url || '').replace(/\/$/, '');
+        const id = Number(documentId);
+        if (!financesUrl || id <= 0) {
+            return '';
+        }
+        try {
+            const url = new URL(financesUrl, window.location.origin);
+            url.searchParams.set('harmony_finance_doc', String(id));
+
+            return url.toString();
+        } catch {
+            return '';
+        }
+    };
+
+    const renderFinanceEmbedDocRow = (doc, kind) => {
+        const kindLabel = kind === 'quote' ? 'Devis' : 'Facture';
+        const kindModifier = kind === 'quote' ? 'quote' : 'invoice';
+        const metaParts = orgFinanceDocMetaParts(doc, kind);
+        const title = String(doc.title || '').trim();
+        const metaHtml = metaParts.length
+            ? `<p class="finances-embed__doc-meta">${metaParts.map((part) => escapeHtml(part)).join('<span class="finances-embed__doc-sep" aria-hidden="true">·</span>')}</p>`
+            : '';
+        const titleHtml = title !== ''
+            ? `<p class="finances-embed__doc-title">${escapeHtml(title)}</p>`
+            : '';
+        const detailUrl = buildFinanceDocumentDetailUrl(doc.id);
+        const reference = escapeHtml(doc.reference || '—');
+        const refHtml = detailUrl
+            ? `<a class="finances-embed__doc-ref finances-embed__doc-link" href="${escapeHtml(detailUrl)}">${reference}</a>`
+            : `<span class="finances-embed__doc-ref">${reference}</span>`;
+
+        return `<li class="finances-embed__doc finances-embed__doc--readonly" data-finance-doc-id="${escapeHtml(String(doc.id))}">
+            <div class="finances-embed__doc-body">
+                <div class="finances-embed__doc-head">
+                    <span class="finances-embed__doc-kind finances-embed__doc-kind--${kindModifier}">${kindLabel}</span>
+                    ${refHtml}
+                </div>
+                ${titleHtml}
+                ${metaHtml}
+            </div>
+        </li>`;
+    };
+
     const renderOrgFinancesLists = (quotes, invoices) => {
         if (!(orgFinancesLists instanceof HTMLElement)) {
             return;
         }
-        const section = (title, rows, formatter) => {
+        const section = (title, rows, kind) => {
             if (!rows.length) {
                 return '';
             }
-            return `<section class="finances-embed__section"><h4 class="finances-embed__section-title">${title}</h4><ul class="finances-embed__list">${rows.map(formatter).join('')}</ul></section>`;
+            const count = rows.length;
+            return `<section class="finances-embed__block">
+                <h4 class="finances-embed__block-title">
+                    <span>${title}</span>
+                    <span class="finances-embed__block-count">${count}</span>
+                </h4>
+                <ul class="finances-embed__docs">${rows.map((doc) => renderFinanceEmbedDocRow(doc, kind)).join('')}</ul>
+            </section>`;
         };
-        orgFinancesLists.innerHTML = section('Devis', quotes || [], (d) => `<li><strong>${escapeHtml(d.reference)}</strong> · ${escapeHtml(financeDocDateLabel(d, 'sent_date'))} · ${escapeHtml(d.amount_ht_label || '')}</li>`)
-            + section('Factures', invoices || [], (d) => `<li><strong>${escapeHtml(d.reference)}</strong> · ${escapeHtml(financeDocDateLabel(d, 'issue_date'))} · ${escapeHtml(d.amount_ttc_label || '')} · ${escapeHtml(d.balance_label || '')}</li>`);
+        const qHtml = section('Devis', quotes || [], 'quote');
+        const iHtml = section('Factures', invoices || [], 'invoice');
+        orgFinancesLists.innerHTML = qHtml + iHtml;
         const hasDocs = orgFinancesLists.innerHTML !== '';
         orgFinancesLists.hidden = !hasDocs;
         if (orgFinancesEmpty instanceof HTMLElement) {
@@ -650,7 +806,11 @@ export default function organizationsBoard(board) {
             if (orgFinancesStatus instanceof HTMLElement) {
                 orgFinancesStatus.hidden = true;
             }
-            renderOrgFinancesLists(data.quotes || [], data.invoices || []);
+            const quotes = Array.isArray(data.quotes) ? data.quotes : [];
+            const invoices = Array.isArray(data.invoices) ? data.invoices : [];
+            renderOrgFinancesLists(quotes, invoices);
+            cachedFinanceOverviewTotals = sumFinanceOverviewTotals(quotes, invoices);
+            applyFinanceOverviewToDom();
         } catch {
             if (token !== orgFinancesLoadToken) {
                 return;
@@ -901,7 +1061,7 @@ export default function organizationsBoard(board) {
         if (safeId === 'exchanges') {
             loadOrganizationMailExchanges(orgId);
         }
-        if (safeId === 'finances') {
+        if ((safeId === 'overview' || safeId === 'finances') && canViewFinances && orgId !== '' && orgId !== '0') {
             loadOrganizationFinances(orgId);
         }
     };
@@ -931,6 +1091,10 @@ export default function organizationsBoard(board) {
         syncOverview(org);
         resetMailExchangesPanel();
         resetOrgFinancesPanel();
+        if (canViewFinances && org) {
+            setFinanceOverviewTotalsFromOrganization(org);
+            applyFinanceOverviewToDom();
+        }
     };
 
     const openOrganizationDetail = async (organizationId) => {

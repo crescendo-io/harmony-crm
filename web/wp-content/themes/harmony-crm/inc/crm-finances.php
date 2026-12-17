@@ -349,7 +349,7 @@ function harmony_crm_finance_organization_label(int $organization_id): string
  *     invoices_total_ttc_label: string
  * }
  */
-function harmony_crm_finance_quote_totals_for_filters(int $contact_id = 0, int $project_id = 0): array
+function harmony_crm_finance_quote_totals_for_filters(int $contact_id = 0, int $project_id = 0, int $organization_id = 0): array
 {
     $empty = [
         'quotes_count'            => 0,
@@ -363,6 +363,7 @@ function harmony_crm_finance_quote_totals_for_filters(int $contact_id = 0, int $
 
     $contact_id = max(0, $contact_id);
     $project_id = max(0, $project_id);
+    $organization_id = max(0, $organization_id);
     $count = 0;
     $ht = 0;
 
@@ -372,6 +373,10 @@ function harmony_crm_finance_quote_totals_for_filters(int $contact_id = 0, int $
         }
         if ($project_id > 0) {
             if ((int) ($doc['project_id'] ?? 0) !== $project_id) {
+                continue;
+            }
+        } elseif ($organization_id > 0) {
+            if ((int) ($doc['organization_id'] ?? 0) !== $organization_id) {
                 continue;
             }
         } elseif ($contact_id > 0) {
@@ -392,7 +397,7 @@ function harmony_crm_finance_quote_totals_for_filters(int $contact_id = 0, int $
     ];
 }
 
-function harmony_crm_finance_invoice_totals_for_filters(int $contact_id = 0, int $project_id = 0): array
+function harmony_crm_finance_invoice_totals_for_filters(int $contact_id = 0, int $project_id = 0, int $organization_id = 0): array
 {
     $empty = [
         'invoices_count'            => 0,
@@ -408,6 +413,7 @@ function harmony_crm_finance_invoice_totals_for_filters(int $contact_id = 0, int
 
     $contact_id = max(0, $contact_id);
     $project_id = max(0, $project_id);
+    $organization_id = max(0, $organization_id);
     $count = 0;
     $ht = 0;
     $ttc = 0;
@@ -418,6 +424,10 @@ function harmony_crm_finance_invoice_totals_for_filters(int $contact_id = 0, int
         }
         if ($project_id > 0) {
             if ((int) ($doc['project_id'] ?? 0) !== $project_id) {
+                continue;
+            }
+        } elseif ($organization_id > 0) {
+            if ((int) ($doc['organization_id'] ?? 0) !== $organization_id) {
                 continue;
             }
         } elseif ($contact_id > 0) {
@@ -465,11 +475,14 @@ function harmony_crm_finance_append_invoice_totals_to_entity(array $entity, stri
     }
 
     if ($kind === 'project') {
-        $quote_totals = harmony_crm_finance_quote_totals_for_filters(0, $entity_id);
-        $invoice_totals = harmony_crm_finance_invoice_totals_for_filters(0, $entity_id);
+        $quote_totals = harmony_crm_finance_quote_totals_for_filters(0, $entity_id, 0);
+        $invoice_totals = harmony_crm_finance_invoice_totals_for_filters(0, $entity_id, 0);
+    } elseif ($kind === 'organization') {
+        $quote_totals = harmony_crm_finance_quote_totals_for_filters(0, 0, $entity_id);
+        $invoice_totals = harmony_crm_finance_invoice_totals_for_filters(0, 0, $entity_id);
     } else {
-        $quote_totals = harmony_crm_finance_quote_totals_for_filters($entity_id, 0);
-        $invoice_totals = harmony_crm_finance_invoice_totals_for_filters($entity_id, 0);
+        $quote_totals = harmony_crm_finance_quote_totals_for_filters($entity_id, 0, 0);
+        $invoice_totals = harmony_crm_finance_invoice_totals_for_filters($entity_id, 0, 0);
     }
 
     return array_merge($entity, $quote_totals, $invoice_totals);

@@ -418,21 +418,25 @@ $render_project_column_body = static function (
                                 <?php esc_html_e('Aucun devis ni facture rattaché à ce projet.', 'default'); ?>
                             </p>
                             <div class="finances-embed__attach-card" data-project-finance-attach hidden>
-                                <h3 class="finances-embed__attach-title"><?php esc_html_e('Rattacher un document', 'default'); ?></h3>
-                                <p class="finances-embed__attach-lead">
-                                    <?php esc_html_e('Recherchez un devis ou une facture existant, non lié à un autre projet.', 'default'); ?>
-                                </p>
-                                <p class="crm-field crm-field--full crm-field--picker finances-embed__attach-field">
+                                <div class="finances-embed__attach-head">
+                                    <h3 class="finances-embed__attach-title"><?php esc_html_e('Rattacher un document', 'default'); ?></h3>
+                                    <p class="finances-embed__attach-lead">
+                                        <?php esc_html_e('Devis ou facture existant, pas encore lié à un autre projet.', 'default'); ?>
+                                    </p>
+                                </div>
+                                <div class="crm-field crm-field--full finances-embed__attach-field">
                                     <label class="crm-field__label" for="project-finance-link-search"><?php esc_html_e('Recherche', 'default'); ?></label>
-                                    <input
-                                        class="crm-field__input"
-                                        type="search"
-                                        id="project-finance-link-search"
-                                        autocomplete="off"
-                                        placeholder="<?php esc_attr_e('Référence, titre, client…', 'default'); ?>"
-                                        data-project-finance-link-search
-                                    >
-                                </p>
+                                    <div class="finances-embed__attach-input-wrap crm-field--picker">
+                                        <input
+                                            class="crm-field__input finances-embed__attach-input"
+                                            type="search"
+                                            id="project-finance-link-search"
+                                            autocomplete="off"
+                                            placeholder="<?php esc_attr_e('Référence, titre, client…', 'default'); ?>"
+                                            data-project-finance-link-search
+                                        >
+                                    </div>
+                                </div>
                                 <p class="finances-embed__attach-empty" data-project-finance-link-empty hidden><?php esc_html_e('Aucun document ne correspond.', 'default'); ?></p>
                             </div>
                             <div class="finances-embed__footer">

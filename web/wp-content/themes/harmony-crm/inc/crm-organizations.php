@@ -570,7 +570,13 @@ function harmony_crm_get_organization_detail(int $organization_id): ?array
         return null;
     }
 
-    return harmony_crm_format_organization_for_list(harmony_crm_map_post_to_organization($post));
+    $detail = harmony_crm_format_organization_for_list(harmony_crm_map_post_to_organization($post));
+
+    if (function_exists('harmony_crm_finance_append_invoice_totals_to_entity')) {
+        $detail = harmony_crm_finance_append_invoice_totals_to_entity($detail, 'organization');
+    }
+
+    return $detail;
 }
 
 function harmony_crm_save_organization_meta(int $organization_id, array $payload): void
