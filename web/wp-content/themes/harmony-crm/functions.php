@@ -21,6 +21,7 @@ require_once (__DIR__ . '/inc/crm-project-custom-fields.php');
 require_once (__DIR__ . '/inc/crm-contact-mbox-import.php');
 require_once (__DIR__ . '/inc/crm-contact-mbox-index.php');
 require_once (__DIR__ . '/inc/crm-openai.php');
+require_once (__DIR__ . '/inc/crm-assistant.php');
 require_once (__DIR__ . '/inc/crm-organizations.php');
 require_once (__DIR__ . '/inc/crm-organization-sync.php');
 require_once (__DIR__ . '/inc/crm-agenda.php');
@@ -71,6 +72,8 @@ function scripts_site(){
             'harmony_contact_nonce' => wp_create_nonce('harmony_crm_contacts'),
             'current_user_id' => get_current_user_id(),
             'date_locale' => harmony_crm_date_locale_for_js(),
+            'harmony_assistant_enabled' => function_exists('harmony_crm_assistant_is_available')
+                && harmony_crm_assistant_is_available(),
         ], harmony_crm_get_access_mode_payload_for_client());
         wp_localize_script('app', 'ParamsData', $dataToBePassed);
     }
