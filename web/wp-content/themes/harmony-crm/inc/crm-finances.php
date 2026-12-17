@@ -325,9 +325,48 @@ function harmony_crm_finance_contact_label(int $contact_id): string
     if ($contact_id <= 0) {
         return '';
     }
-    $title = get_the_title($contact_id);
+    if (function_exists('harmony_crm_contact_visible_for_data_scope')
+        && !harmony_crm_contact_visible_for_data_scope((string) $contact_id)) {
+        return '';
+    }
 
-    return is_string($title) ? $title : '';
+    $name = trim((string) get_the_title($contact_id));
+    $company = trim((string) get_post_meta($contact_id, '_harmony_company', true));
+    $parts = [];
+    if ($name !== '') {
+        $parts[] = $name;
+    }
+    if ($company !== '' && !in_array($company, $parts, true)) {
+        $parts[] = $company;
+    }
+
+    return implode(' · ', $parts);
+}
+
+/**
+ * Libellé client affiché en Trésorerie (aligné sur le tableau de l’app).
+ *
+ * @param array<string, mixed> $doc
+ */
+function harmony_crm_finance_document_client_label(array $doc): string
+{
+    $parts = [];
+    foreach (['contact_name', 'organization_name'] as $key) {
+        $value = trim((string) ($doc[$key] ?? ''));
+        if ($value !== '' && !in_array($value, $parts, true)) {
+            $parts[] = $value;
+        }
+    }
+    if ($parts !== []) {
+        return implode(' · ', $parts);
+    }
+
+    $dossier = trim((string) ($doc['dossier'] ?? ''));
+    if ($dossier !== '') {
+        return $dossier;
+    }
+
+    return trim((string) ($doc['title'] ?? ''));
 }
 
 function harmony_crm_finance_organization_label(int $organization_id): string
@@ -503,6 +542,7 @@ function harmony_crm_finance_project_label(int $project_id): string
 function harmony_crm_finance_format_document_for_api(array $doc): array
 {
     $doc['project_name'] = harmony_crm_finance_project_label((int) ($doc['project_id'] ?? 0));
+    $doc['client_label'] = harmony_crm_finance_document_client_label($doc);
 
     if (($doc['type'] ?? '') === 'quote') {
         $doc['is_sent'] = harmony_crm_finance_quote_is_sent($doc);
@@ -1580,7 +1620,7 @@ function harmony_crm_finance_document_picker_label(array $doc): string
 {
     $kind = ($doc['type'] ?? '') === 'invoice' ? __('Facture', 'default') : __('Devis', 'default');
     $reference = trim((string) ($doc['reference'] ?? ''));
-    $client = trim(((string) ($doc['organization_name'] ?? '')) . ' ' . ((string) ($doc['contact_name'] ?? '')));
+    $client = harmony_crm_finance_document_client_label($doc);
     $amount = ($doc['type'] ?? '') === 'invoice'
         ? (string) ($doc['amount_ttc_label'] ?? '')
         : (string) ($doc['amount_ht_label'] ?? '');
