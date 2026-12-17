@@ -99,17 +99,20 @@
     border-radius: var(--radius-lg);
     background: var(--color-surface);
     box-shadow: var(--shadow-sm);
-    overflow: hidden;
+    overflow-x: auto;
+    overflow-y: hidden;
 }
 
 .organizations-board__table {
     width: 100%;
+    min-width: 52rem;
+    table-layout: fixed;
     border-collapse: collapse;
     font-size: 1.4rem;
 
     th,
     td {
-        padding: 1.2rem 1.6rem;
+        padding: 1rem 1.15rem;
         text-align: left;
         vertical-align: middle;
         border-bottom: 1px solid var(--color-border);
@@ -191,9 +194,30 @@
     color: var(--color-text-secondary);
 }
 
+.organizations-board__col-org {
+    width: 28%;
+}
+
+.organizations-board__col-coords {
+    width: 30%;
+}
+
+.organizations-board__col-exchanges {
+    width: 10.5rem;
+}
+
+.organizations-board__col-date {
+    width: 10.5rem;
+}
+
+.organizations-board__table th.organizations-board__col-date,
+.organizations-board__table td.organizations-board__col-date {
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
 .organizations-board__cell--location {
-    width: 9.5rem;
-    max-width: 9.5rem;
     font-size: 1.35rem;
 
     .organizations-board__badge {
@@ -214,16 +238,14 @@
 }
 
 .organizations-board__col-contacts {
-    width: 6.5rem;
-    min-width: 6.5rem;
-    max-width: 6.5rem;
-    padding-left: 0.85rem;
-    padding-right: 0.85rem;
-    text-align: center;
+    width: 5.75rem;
+    padding-left: 0.65rem;
+    padding-right: 0.65rem;
     vertical-align: middle;
 }
 
-.organizations-board__table th.organizations-board__col-contacts {
+.organizations-board__table th.organizations-board__col-contacts,
+.organizations-board__table td.organizations-board__col-contacts {
     text-align: center;
 }
 
@@ -275,12 +297,9 @@
     }
 }
 
-.organizations-board__cell--org {
-    min-width: 18rem;
-}
-
+.organizations-board__cell--org,
 .organizations-board__cell--contact {
-    min-width: 14rem;
+    min-width: 0;
 }
 
 .organizations-board__avatar {
@@ -309,7 +328,12 @@
 }
 
 .organizations-board__org-name {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
     font-weight: 600;
+    line-height: 1.35;
     color: var(--color-text-primary);
 }
 

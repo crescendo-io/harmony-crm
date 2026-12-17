@@ -268,7 +268,7 @@ export default function organizationsBoard(board) {
 
         return `
             <tr data-organization-row data-organization-id="${escapeHtml(id)}" tabindex="0">
-                <td class="organizations-board__cell organizations-board__cell--org">
+                <td class="organizations-board__cell organizations-board__cell--org organizations-board__col-org">
                     <div class="organizations-board__org-cell">
                         ${orgAvatarMarkup(org)}
                         <div class="organizations-board__org-body">
@@ -278,16 +278,16 @@ export default function organizationsBoard(board) {
                         </div>
                     </div>
                 </td>
-                <td class="organizations-board__cell organizations-board__cell--contact">
+                <td class="organizations-board__cell organizations-board__cell--contact organizations-board__col-coords">
                     ${renderContactLines(org)}
                 </td>
-                <td class="organizations-board__cell organizations-board__cell--location">
+                <td class="organizations-board__cell organizations-board__cell--location organizations-board__col-exchanges">
                     ${renderExchangeCell(org)}
                 </td>
                 <td class="organizations-board__cell organizations-board__cell--stats organizations-board__col-contacts">
                     ${renderContactsCountCell(org.contacts_count)}
                 </td>
-                <td class="organizations-board__cell organizations-board__cell--date">${escapeHtml(org.date_display ?? '')}</td>
+                <td class="organizations-board__cell organizations-board__cell--date organizations-board__col-date">${escapeHtml(org.date_display ?? '')}</td>
             </tr>
         `;
     };

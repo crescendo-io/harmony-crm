@@ -71,13 +71,20 @@ $first_contact_stage = harmony_crm_get_first_pipeline_stage_slug();
 
     <div class="organizations-board__panel">
         <table class="organizations-board__table" data-organizations-table>
+            <colgroup>
+                <col class="organizations-board__col-org">
+                <col class="organizations-board__col-coords">
+                <col class="organizations-board__col-exchanges">
+                <col class="organizations-board__col-contacts">
+                <col class="organizations-board__col-date">
+            </colgroup>
             <thead>
                 <tr>
-                    <th scope="col"><?php esc_html_e('Organisation', 'default'); ?></th>
-                    <th scope="col"><?php esc_html_e('Coordonnées', 'default'); ?></th>
-                    <th scope="col"><?php esc_html_e('Échanges', 'default'); ?></th>
+                    <th scope="col" class="organizations-board__col-org"><?php esc_html_e('Organisation', 'default'); ?></th>
+                    <th scope="col" class="organizations-board__col-coords"><?php esc_html_e('Coordonnées', 'default'); ?></th>
+                    <th scope="col" class="organizations-board__col-exchanges"><?php esc_html_e('Échanges', 'default'); ?></th>
                     <th scope="col" class="organizations-board__col-contacts"><?php esc_html_e('Contacts', 'default'); ?></th>
-                    <th scope="col"><?php esc_html_e('Mis à jour', 'default'); ?></th>
+                    <th scope="col" class="organizations-board__col-date"><?php esc_html_e('Mis à jour', 'default'); ?></th>
                 </tr>
             </thead>
             <tbody data-organizations-tbody>

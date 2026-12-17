@@ -162,7 +162,7 @@ function harmony_crm_render_organization_table_row(array $organization): void
     $has_exchange = !empty($organization['has_exchange']);
     ?>
     <tr data-organization-row data-organization-id="<?php echo esc_attr($org_id); ?>" tabindex="0">
-        <td class="organizations-board__cell organizations-board__cell--org">
+        <td class="organizations-board__cell organizations-board__cell--org organizations-board__col-org">
             <div class="organizations-board__org-cell">
                 <?php if ($favicon_url !== '') : ?>
                     <img
@@ -188,7 +188,7 @@ function harmony_crm_render_organization_table_row(array $organization): void
                 </div>
             </div>
         </td>
-        <td class="organizations-board__cell organizations-board__cell--contact">
+        <td class="organizations-board__cell organizations-board__cell--contact organizations-board__col-coords">
             <ul class="organizations-board__meta-list">
                 <?php if ($email !== '') : ?>
                     <li>
@@ -216,7 +216,7 @@ function harmony_crm_render_organization_table_row(array $organization): void
                 <?php endif; ?>
             </ul>
         </td>
-        <td class="organizations-board__cell organizations-board__cell--location">
+        <td class="organizations-board__cell organizations-board__cell--location organizations-board__col-exchanges">
             <?php if ($has_exchange) : ?>
                 <span class="organizations-board__badge organizations-board__badge--exchange"><?php esc_html_e('Échanges', 'default'); ?></span>
             <?php else : ?>
@@ -238,7 +238,7 @@ function harmony_crm_render_organization_table_row(array $organization): void
                 <span class="organizations-board__contacts-count" aria-hidden="true"><?php echo $contacts_count > 0 ? esc_html((string) $contacts_count) : '—'; ?></span>
             </span>
         </td>
-        <td class="organizations-board__cell organizations-board__cell--date"><?php echo esc_html((string) ($organization['date_display'] ?? '')); ?></td>
+        <td class="organizations-board__cell organizations-board__cell--date organizations-board__col-date"><?php echo esc_html((string) ($organization['date_display'] ?? '')); ?></td>
     </tr>
     <?php
 }
