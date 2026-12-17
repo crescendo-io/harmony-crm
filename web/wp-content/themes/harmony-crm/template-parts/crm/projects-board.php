@@ -11,7 +11,25 @@ $board_column_page_size = HARMONY_CRM_BOARD_COLUMN_PAGE_SIZE;
 $board_lazy_sync = $total_projects >= HARMONY_CRM_BOARD_LAZY_SYNC_THRESHOLD;
 $board_revision = harmony_crm_get_project_board_revision();
 $contact_priorities = harmony_crm_get_contact_priorities();
+$custom_field_defs = harmony_crm_get_project_custom_field_defs();
+$can_manage_custom_fields = current_user_can('manage_options');
+$custom_field_types = harmony_crm_contact_custom_field_types();
+$custom_field_tabs = harmony_crm_project_custom_field_tabs();
 $can_view_finances = harmony_crm_current_user_can_view('finances');
+
+$render_project_custom_fields_group = static function (string $tab, string $modifier_class = '') : void {
+    $modifier_class = trim($modifier_class);
+    ?>
+    <fieldset
+        class="contact-custom-fields-group<?php echo $modifier_class !== '' ? ' ' . esc_attr($modifier_class) : ''; ?>"
+        data-contact-custom-fields-group="<?php echo esc_attr($tab); ?>"
+        hidden
+    >
+        <legend class="contact-custom-fields-group__legend"><?php esc_html_e('Champs personnalisés', 'default'); ?></legend>
+        <div class="contact-custom-fields" data-contact-custom-field-mount="<?php echo esc_attr($tab); ?>"></div>
+    </fieldset>
+    <?php
+};
 $archive_stage_label = (string) ($stages[$archive_stage_slug] ?? __('Archivé', 'default'));
 $archive_column_total = (int) ($stage_counts[$archive_stage_slug] ?? 0);
 $archive_column_projects = harmony_crm_query_projects_for_stage($archive_stage_slug, 0, $board_column_page_size);
@@ -127,6 +145,15 @@ $render_project_column_body = static function (
         </label>
     </div>
     <div class="contacts-board__toolbar-actions">
+        <?php if ($can_manage_custom_fields) : ?>
+            <button
+                type="button"
+                class="contacts-board__fields-manage crm-modal__btn crm-modal__btn--ghost"
+                data-contact-custom-fields-manage-open
+            >
+                <?php esc_html_e('Gestion des champs', 'default'); ?>
+            </button>
+        <?php endif; ?>
         <?php if (current_user_can('edit_posts')) : ?>
             <button type="button" class="contacts-board__cta crm-modal__btn crm-modal__btn--primary" data-contact-create>
                 <?php esc_html_e('Nouveau projet', 'default'); ?>
@@ -160,6 +187,10 @@ $render_project_column_body = static function (
     data-column-page-size="<?php echo esc_attr((string) $board_column_page_size); ?>"
     data-lazy-sync="<?php echo $board_lazy_sync ? '1' : '0'; ?>"
     data-lazy-loading-label="<?php esc_attr_e('Chargement…', 'default'); ?>"
+    data-custom-field-defs="<?php echo esc_attr(wp_json_encode($custom_field_defs)); ?>"
+    data-custom-fields-admin="<?php echo $can_manage_custom_fields ? '1' : '0'; ?>"
+    data-custom-field-tab-labels="<?php echo esc_attr(wp_json_encode($custom_field_tabs)); ?>"
+    data-custom-field-type-labels="<?php echo esc_attr(wp_json_encode($custom_field_types)); ?>"
     role="region"
     aria-label="<?php esc_attr_e('Pipeline des projets', 'default'); ?>"
 >
@@ -300,6 +331,18 @@ $render_project_column_body = static function (
             <button type="button" class="contact-tabs__tab" role="tab" aria-selected="false" data-contact-tab="identity" id="contact-tab-identity">
                 <?php esc_html_e('Détails', 'default'); ?>
             </button>
+            <button
+                type="button"
+                class="contact-tabs__tab"
+                role="tab"
+                aria-selected="false"
+                data-contact-tab="project_detail"
+                id="contact-tab-project-detail"
+                data-contact-tab-project-custom-fields
+                hidden
+            >
+                <?php esc_html_e('Informations projet', 'default'); ?>
+            </button>
             <button type="button" class="contact-tabs__tab" role="tab" aria-selected="false" data-contact-tab="notes" id="contact-tab-notes">
                 <?php esc_html_e('Notes', 'default'); ?>
             </button>
@@ -342,10 +385,12 @@ $render_project_column_body = static function (
                                 <p class="contact-overview__value" data-contact-overview-client-name>—</p>
                             </div>
                         </div>
+                        <div class="contact-overview__grid contact-overview__grid--custom" data-contact-overview-custom-grid hidden></div>
                         <div class="contact-overview__card">
                             <h3 class="contact-overview__label"><?php esc_html_e('Notes (aperçu)', 'default'); ?></h3>
                             <p class="contact-overview__notes" data-contact-overview-notes>—</p>
                         </div>
+                        <?php $render_project_custom_fields_group('overview', 'contact-custom-fields-group--stack'); ?>
                     </div>
                 </section>
 
@@ -355,34 +400,38 @@ $render_project_column_body = static function (
                             <label class="crm-field__label" for="contact-detail-name"><?php esc_html_e('Nom du projet', 'default'); ?></label>
                             <input class="crm-field__input" type="text" id="contact-detail-name" name="name" required maxlength="120" data-contact-live>
                         </p>
-                        <p class="crm-field crm-field--full crm-field--picker">
-                            <label class="crm-field__label" for="project-detail-organization"><?php esc_html_e('Entreprise', 'default'); ?></label>
-                            <input
-                                class="crm-field__input"
-                                type="search"
-                                id="project-detail-organization"
-                                name="organization_label"
-                                autocomplete="off"
-                                placeholder="<?php esc_attr_e('Rechercher une entreprise…', 'default'); ?>"
-                                data-project-field-organization-search
-                                data-contact-live
-                            >
-                            <input type="hidden" name="organization_id" value="" data-project-field-organization-id>
-                        </p>
-                        <p class="crm-field crm-field--full crm-field--picker">
-                            <label class="crm-field__label" for="project-detail-contact"><?php esc_html_e('Nom du client', 'default'); ?></label>
-                            <input
-                                class="crm-field__input"
-                                type="search"
-                                id="project-detail-contact"
-                                name="contact_label"
-                                autocomplete="off"
-                                placeholder="<?php esc_attr_e('Rechercher un contact…', 'default'); ?>"
-                                data-project-field-contact-search
-                                data-contact-live
-                            >
-                            <input type="hidden" name="contact_id" value="" data-project-field-contact-id>
-                        </p>
+                        <div class="crm-field crm-field--full crm-field--client-combobox">
+                            <label class="crm-field__label" for="project-detail-client">
+                                <?php esc_html_e('Client', 'default'); ?>
+                            </label>
+                            <div class="crm-client-combobox" data-project-field-client-combobox>
+                                <input type="hidden" name="contact_id" value="" data-project-field-contact-id>
+                                <input type="hidden" name="organization_id" value="" data-project-field-organization-id>
+                                <input
+                                    class="crm-field__input crm-client-combobox__input"
+                                    type="search"
+                                    id="project-detail-client"
+                                    name="client_label"
+                                    role="combobox"
+                                    aria-autocomplete="list"
+                                    aria-expanded="false"
+                                    aria-controls="project-detail-client-listbox"
+                                    autocomplete="off"
+                                    placeholder="<?php esc_attr_e('Rechercher un contact ou une entreprise…', 'default'); ?>"
+                                    data-project-field-client-search
+                                >
+                                <ul
+                                    id="project-detail-client-listbox"
+                                    class="crm-client-combobox__list"
+                                    role="listbox"
+                                    data-project-field-client-listbox
+                                    hidden
+                                ></ul>
+                            </div>
+                            <p class="crm-field__hint">
+                                <?php esc_html_e('Sélectionnez une fiche existante : le texte seul n’est pas enregistré comme client.', 'default'); ?>
+                            </p>
+                        </div>
                         <p class="crm-field">
                             <label class="crm-field__label" for="contact-detail-priority"><?php esc_html_e('Priorité', 'default'); ?></label>
                             <select class="crm-field__input crm-field__select" id="contact-detail-priority" name="priority" data-contact-detail-priority data-contact-live>
@@ -400,6 +449,17 @@ $render_project_column_body = static function (
                             <select class="crm-field__input crm-field__select" id="contact-detail-stage" name="stage" data-contact-detail-stage data-contact-live></select>
                         </p>
                     </div>
+                    <?php $render_project_custom_fields_group('identity'); ?>
+                </section>
+
+                <section
+                    class="contact-tab-panel contact-tab-panel--project-custom-fields"
+                    role="tabpanel"
+                    aria-labelledby="contact-tab-project-detail"
+                    data-contact-tab-panel="project_detail"
+                    hidden
+                >
+                    <?php $render_project_custom_fields_group('project_detail', 'contact-custom-fields-group--stack contact-custom-fields-group--solo'); ?>
                 </section>
 
                 <section class="contact-tab-panel" role="tabpanel" aria-labelledby="contact-tab-notes" data-contact-tab-panel="notes" hidden>
@@ -407,6 +467,7 @@ $render_project_column_body = static function (
                         <label class="crm-field__label" for="contact-detail-notes"><?php esc_html_e('Notes', 'default'); ?></label>
                         <textarea class="crm-field__textarea" id="contact-detail-notes" name="notes" rows="14" maxlength="5000" data-contact-live></textarea>
                     </p>
+                    <?php $render_project_custom_fields_group('notes'); ?>
                 </section>
 
                 <?php if ($can_view_finances) : ?>
@@ -443,6 +504,7 @@ $render_project_column_body = static function (
                                 <a class="crm-modal__btn crm-modal__btn--ghost" data-contact-finances-open-board href="<?php echo esc_url(harmony_crm_get_finances_page_url()); ?>"><?php esc_html_e('Ouvrir la trésorerie', 'default'); ?></a>
                             </div>
                         </div>
+                        <?php $render_project_custom_fields_group('finances'); ?>
                     </section>
                 <?php endif; ?>
             </div>
@@ -470,3 +532,126 @@ $render_project_column_body = static function (
         </form>
     </aside>
 </div>
+
+<?php if ($can_manage_custom_fields) : ?>
+<div class="crm-modal crm-modal--contact crm-drawer" data-contact-custom-fields-manage-modal hidden>
+    <div class="crm-modal__backdrop" data-contact-custom-fields-manage-close tabindex="-1" aria-hidden="true"></div>
+    <aside
+        class="crm-drawer__panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="project-custom-fields-manage-title"
+    >
+        <button type="button" class="crm-drawer__close" data-contact-custom-fields-manage-close aria-label="<?php esc_attr_e('Fermer', 'default'); ?>">
+            <span aria-hidden="true">&times;</span>
+        </button>
+
+        <header class="custom-fields-manage__header">
+            <h2 class="custom-fields-manage__title" id="project-custom-fields-manage-title">
+                <?php esc_html_e('Gestion des champs personnalisés', 'default'); ?>
+            </h2>
+            <p class="custom-fields-manage__intro">
+                <?php esc_html_e('Choisissez l’onglet de la fiche projet où le champ doit apparaître (après les champs standards, sauf pour « Informations projet » qui ne contient que des champs personnalisés).', 'default'); ?>
+            </p>
+        </header>
+
+        <p class="contact-detail-modal__feedback" data-contact-custom-fields-manage-feedback hidden role="alert"></p>
+
+        <div class="custom-fields-manage-drawer__body">
+        <div class="custom-fields-manage">
+            <div class="custom-fields-manage__list-wrap">
+                <div class="custom-fields-manage__list-head">
+                    <p class="custom-fields-manage__list-title"><?php esc_html_e('Champs définis', 'default'); ?></p>
+                    <button type="button" class="crm-modal__btn crm-modal__btn--ghost custom-fields-manage__new" data-contact-custom-fields-manage-new>
+                        <?php esc_html_e('Nouveau', 'default'); ?>
+                    </button>
+                </div>
+                <ul class="custom-fields-manage__list" data-contact-custom-fields-manage-list></ul>
+                <p class="custom-fields-manage__empty" data-contact-custom-fields-manage-empty hidden>
+                    <?php esc_html_e('Aucun champ personnalisé pour le moment.', 'default'); ?>
+                </p>
+            </div>
+            <form class="custom-fields-manage__editor" data-contact-custom-fields-manage-form novalidate>
+                <h3 class="custom-fields-manage__editor-title" data-contact-custom-fields-manage-editor-title>
+                    <?php esc_html_e('Nouveau champ', 'default'); ?>
+                </h3>
+                <input type="hidden" name="field_id" value="" data-contact-custom-fields-manage-id>
+                <p class="crm-field crm-field--full">
+                    <label class="crm-field__label" for="project-cf-manage-label"><?php esc_html_e('Libellé', 'default'); ?></label>
+                    <input class="crm-field__input" type="text" id="project-cf-manage-label" name="label" required maxlength="120" data-contact-custom-fields-manage-label>
+                </p>
+                <p class="crm-field">
+                    <label class="crm-field__label" for="project-cf-manage-tab"><?php esc_html_e('Onglet', 'default'); ?></label>
+                    <select class="crm-field__input crm-field__select" id="project-cf-manage-tab" name="tab" data-contact-custom-fields-manage-tab>
+                        <?php foreach ($custom_field_tabs as $tab_slug => $tab_label) : ?>
+                            <option value="<?php echo esc_attr($tab_slug); ?>"><?php echo esc_html($tab_label); ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </p>
+                <p class="crm-field">
+                    <label class="crm-field__label" for="project-cf-manage-type"><?php esc_html_e('Type', 'default'); ?></label>
+                    <select class="crm-field__input crm-field__select" id="project-cf-manage-type" name="type" data-contact-custom-fields-manage-type>
+                        <?php foreach ($custom_field_types as $type_slug => $type_label) : ?>
+                            <option value="<?php echo esc_attr($type_slug); ?>"><?php echo esc_html($type_label); ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </p>
+                <p class="crm-field crm-field--full" data-contact-custom-fields-manage-options-wrap hidden>
+                    <label class="crm-field__label" for="project-cf-manage-options"><?php esc_html_e('Options de la liste', 'default'); ?></label>
+                    <textarea
+                        class="crm-field__textarea"
+                        id="project-cf-manage-options"
+                        name="options"
+                        rows="5"
+                        data-contact-custom-fields-manage-options
+                        placeholder="<?php esc_attr_e("Une option par ligne\nex. oui|Oui", 'default'); ?>"
+                    ></textarea>
+                </p>
+                <p class="crm-field crm-field--full">
+                    <label class="crm-field__check">
+                        <input type="checkbox" name="full_width" value="1" data-contact-custom-fields-manage-full-width>
+                        <?php esc_html_e('Pleine largeur sur la fiche', 'default'); ?>
+                    </label>
+                </p>
+                <div class="crm-modal__actions custom-fields-manage__actions">
+                    <button type="button" class="crm-modal__btn crm-modal__btn--danger" data-contact-custom-fields-manage-delete hidden>
+                        <?php esc_html_e('Supprimer', 'default'); ?>
+                    </button>
+                    <span class="crm-modal__actions-spacer" aria-hidden="true"></span>
+                    <button type="button" class="crm-modal__btn crm-modal__btn--ghost" data-contact-custom-fields-manage-close>
+                        <?php esc_html_e('Fermer', 'default'); ?>
+                    </button>
+                    <button type="submit" class="crm-modal__btn crm-modal__btn--primary" data-contact-custom-fields-manage-save>
+                        <?php esc_html_e('Enregistrer', 'default'); ?>
+                    </button>
+                </div>
+            </form>
+        </div>
+        </div>
+    </aside>
+</div>
+
+<div class="crm-modal" data-contact-custom-field-delete-modal hidden>
+    <div class="crm-modal__backdrop" data-contact-custom-field-delete-close tabindex="-1" aria-hidden="true"></div>
+    <div
+        class="crm-modal__dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="project-custom-field-delete-title"
+        aria-describedby="project-custom-field-delete-desc"
+    >
+        <h2 class="crm-modal__title" id="project-custom-field-delete-title">
+            <?php esc_html_e('Supprimer le champ', 'default'); ?>
+        </h2>
+        <p class="crm-modal__notice" id="project-custom-field-delete-desc" data-contact-custom-field-delete-text></p>
+        <div class="crm-modal__actions">
+            <button type="button" class="crm-modal__btn crm-modal__btn--ghost" data-contact-custom-field-delete-close>
+                <?php esc_html_e('Annuler', 'default'); ?>
+            </button>
+            <button type="button" class="crm-modal__btn crm-modal__btn--danger" data-contact-custom-field-delete-confirm>
+                <?php esc_html_e('Supprimer', 'default'); ?>
+            </button>
+        </div>
+    </div>
+</div>
+<?php endif; ?>

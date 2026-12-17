@@ -17,6 +17,7 @@ require_once (__DIR__ . '/inc/crm-dates.php');
 require_once (__DIR__ . '/inc/crm-contacts.php');
 require_once (__DIR__ . '/inc/crm-projects.php');
 require_once (__DIR__ . '/inc/crm-contact-custom-fields.php');
+require_once (__DIR__ . '/inc/crm-project-custom-fields.php');
 require_once (__DIR__ . '/inc/crm-contact-mbox-import.php');
 require_once (__DIR__ . '/inc/crm-contact-mbox-index.php');
 require_once (__DIR__ . '/inc/crm-openai.php');

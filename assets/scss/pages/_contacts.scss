@@ -1401,6 +1401,65 @@ body.crm-modal-open {
     }
 }
 
+.crm-client-combobox {
+    position: relative;
+    width: 100%;
+}
+
+.crm-client-combobox__input {
+    width: 100%;
+}
+
+.crm-client-combobox__list {
+    position: absolute;
+    top: calc(100% + 0.35rem);
+    right: 0;
+    left: 0;
+    z-index: 30;
+    max-height: 18rem;
+    margin: 0;
+    padding: 0.35rem 0;
+    overflow: auto;
+    list-style: none;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    background: var(--color-surface);
+    box-shadow: var(--shadow-md);
+
+    &[hidden] {
+        display: none;
+    }
+}
+
+.crm-client-combobox__option {
+    padding: 0.7rem 1.15rem;
+    font-size: 1.35rem;
+    line-height: 1.35;
+    color: var(--color-text-primary);
+    cursor: pointer;
+
+    &--active,
+    &:hover {
+        background: var(--color-surface-muted);
+    }
+
+    &--empty {
+        cursor: default;
+        color: var(--color-text-secondary);
+    }
+}
+
+.contact-detail-form .crm-field__hint {
+    margin: 0.45rem 0 0;
+    font-size: 1.15rem;
+    color: var(--color-text-secondary);
+    line-height: 1.4;
+}
+
+.crm-field--client-combobox {
+    min-width: 0;
+}
+
 .contact-custom-fields-group {
     margin: 1.8rem 0 0;
     padding: 1.4rem 1.6rem 1.6rem;
@@ -1418,6 +1477,17 @@ body.crm-modal-open {
 
     &--after-tasks {
         margin-top: 2rem;
+    }
+
+    &--solo {
+        margin: 0;
+        padding: 0;
+        border: 0;
+        background: transparent;
+
+        .contact-custom-fields-group__legend {
+            @extend .sr-only;
+        }
     }
 }
 

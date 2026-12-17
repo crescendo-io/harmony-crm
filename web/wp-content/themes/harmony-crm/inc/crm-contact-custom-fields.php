@@ -73,14 +73,18 @@ function harmony_crm_persist_document_field_side_meta(int $contact_id, array $va
  *
  * @param array<string, string> $sanitized
  */
-function harmony_crm_persist_contact_custom_field_value_metas(int $contact_id, array $sanitized): void
+function harmony_crm_persist_contact_custom_field_value_metas(int $contact_id, array $sanitized, ?array $defs = null): void
 {
     if ($contact_id <= 0) {
         return;
     }
 
+    if ($defs === null) {
+        $defs = harmony_crm_get_contact_custom_field_defs();
+    }
+
     $defs_by_id = [];
-    foreach (harmony_crm_get_contact_custom_field_defs() as $def) {
+    foreach ($defs as $def) {
         $defs_by_id[$def['id']] = $def;
     }
 
@@ -299,11 +303,15 @@ function harmony_crm_make_unique_custom_field_id(string $label, array $existing_
 /**
  * @return array<string, string>
  */
-function harmony_crm_read_post_custom_field_values(int $post_id): array
+function harmony_crm_read_post_custom_field_values(int $post_id, ?array $defs = null): array
 {
     $values = [];
 
-    foreach (harmony_crm_get_contact_custom_field_defs() as $def) {
+    if ($defs === null) {
+        $defs = harmony_crm_get_contact_custom_field_defs();
+    }
+
+    foreach ($defs as $def) {
         $field_id = (string) ($def['id'] ?? '');
         if ($field_id === '') {
             continue;
@@ -420,9 +428,11 @@ function harmony_crm_save_post_custom_field_values(int $post_id, array $values):
 /**
  * @param array<string, string> $working
  */
-function harmony_crm_write_post_custom_field_values(int $post_id, array $working): void
+function harmony_crm_write_post_custom_field_values(int $post_id, array $working, ?array $defs = null): void
 {
-    $defs = harmony_crm_get_contact_custom_field_defs();
+    if ($defs === null) {
+        $defs = harmony_crm_get_contact_custom_field_defs();
+    }
     $sanitized = harmony_crm_sanitize_custom_field_values($working, $defs);
 
     if ($sanitized === [] && $working !== []) {
@@ -434,7 +444,7 @@ function harmony_crm_write_post_custom_field_values(int $post_id, array $working
         }
     }
 
-    harmony_crm_persist_contact_custom_field_value_metas($post_id, $sanitized);
+    harmony_crm_persist_contact_custom_field_value_metas($post_id, $sanitized, $defs);
 
     update_post_meta(
         $post_id,
@@ -442,7 +452,12 @@ function harmony_crm_write_post_custom_field_values(int $post_id, array $working
         wp_json_encode($sanitized, JSON_UNESCAPED_UNICODE)
     );
 
-    harmony_crm_sync_custom_field_documents_for_contact($post_id, $sanitized);
+    $post_type = get_post_type($post_id);
+    if ($post_type === HARMONY_CRM_PROJECT_POST_TYPE && function_exists('harmony_crm_sync_custom_field_documents_for_project')) {
+        harmony_crm_sync_custom_field_documents_for_project($post_id, $sanitized);
+    } else {
+        harmony_crm_sync_custom_field_documents_for_contact($post_id, $sanitized);
+    }
 }
 
 /**

@@ -514,6 +514,16 @@ function harmony_crm_format_project_detail(array $project): array
     $formatted['organization_id'] = $organization_id;
     $formatted['contact_label'] = harmony_crm_project_contact_label($contact_id);
     $formatted['organization_label'] = harmony_crm_project_organization_label($organization_id);
+    if ($contact_id > 0) {
+        $formatted['client_kind'] = 'contact';
+        $formatted['client_label'] = $formatted['contact_label'];
+    } elseif ($organization_id > 0) {
+        $formatted['client_kind'] = 'organization';
+        $formatted['client_label'] = $formatted['organization_label'];
+    } else {
+        $formatted['client_kind'] = '';
+        $formatted['client_label'] = '';
+    }
     $formatted['client_label'] = harmony_crm_project_client_display_name(
         $contact_id,
         $organization_id,
@@ -525,6 +535,10 @@ function harmony_crm_format_project_detail(array $project): array
 
     if (function_exists('harmony_crm_finance_append_invoice_totals_to_entity')) {
         $formatted = harmony_crm_finance_append_invoice_totals_to_entity($formatted, 'project');
+    }
+
+    if (function_exists('harmony_crm_append_custom_fields_to_project_detail')) {
+        $formatted = harmony_crm_append_custom_fields_to_project_detail($formatted, $project);
     }
 
     return $formatted;
@@ -954,6 +968,7 @@ function harmony_crm_ajax_create_project(): void
 
     $post_id = (int) $post_id;
     harmony_crm_apply_project_write_fields_to_post($post_id, $fields);
+    harmony_crm_persist_project_custom_fields_from_request((string) $post_id);
     harmony_crm_bump_project_board_revision();
 
     $project = harmony_crm_get_project_detail((string) $post_id);
@@ -989,6 +1004,7 @@ function harmony_crm_ajax_update_project(): void
     $fields = $parsed['fields'];
 
     harmony_crm_apply_project_write_fields_to_post($project_id, $fields);
+    harmony_crm_persist_project_custom_fields_from_request($project_id_raw);
     harmony_crm_bump_project_board_revision();
 
     $project = harmony_crm_get_project_detail((string) $project_id);
@@ -1170,6 +1186,66 @@ function harmony_crm_ajax_search_project_picker_clients(): void
         return;
     }
 
+    if ($kind === 'client') {
+        $clients = [];
+        $org_limit = (int) ceil($limit / 2);
+        $contact_limit = max(1, $limit - $org_limit);
+
+        if (function_exists('harmony_crm_query_organizations')) {
+            $result = harmony_crm_query_organizations(sanitize_text_field($query), 1, $org_limit, false);
+            foreach (($result['items'] ?? []) as $row) {
+                if (!is_array($row)) {
+                    continue;
+                }
+                $label = (string) ($row['name'] ?? '');
+                if ($label === '') {
+                    continue;
+                }
+                $clients[] = [
+                    'kind'              => 'organization',
+                    'contact_id'        => 0,
+                    'organization_id'   => (int) ($row['id'] ?? 0),
+                    'label'             => $label,
+                    'search_label'      => sprintf('%s · %s', __('Entreprise', 'default'), $label),
+                    'organization_label'=> $label,
+                ];
+            }
+        }
+
+        if (function_exists('harmony_crm_search_task_picker_contacts')) {
+            foreach (harmony_crm_search_task_picker_contacts($query, $contact_limit * 3) as $row) {
+                $mapped = harmony_crm_project_picker_contact_row($row);
+                $contact_id = (int) ($mapped['id'] ?? 0);
+                if ($contact_id <= 0) {
+                    continue;
+                }
+                $clients[] = [
+                    'kind'              => 'contact',
+                    'contact_id'        => $contact_id,
+                    'organization_id'   => (int) ($mapped['organization_id'] ?? 0),
+                    'label'             => (string) ($mapped['label'] ?? ''),
+                    'search_label'      => (string) ($mapped['search_label'] ?? ''),
+                    'organization_label'=> (string) ($mapped['organization_label'] ?? ''),
+                ];
+                if (count(array_filter($clients, static fn(array $c): bool => ($c['kind'] ?? '') === 'contact')) >= $contact_limit) {
+                    break;
+                }
+            }
+        }
+
+        usort(
+            $clients,
+            static fn(array $a, array $b): int => strcasecmp(
+                (string) ($a['search_label'] ?? ''),
+                (string) ($b['search_label'] ?? '')
+            )
+        );
+
+        wp_send_json_success(['clients' => array_slice($clients, 0, $limit)]);
+
+        return;
+    }
+
     $contacts = [];
     if (function_exists('harmony_crm_search_task_picker_contacts')) {
         foreach (harmony_crm_search_task_picker_contacts($query, $limit * 3) as $row) {
@@ -1291,6 +1367,257 @@ function harmony_crm_migrate_projects_permission_for_existing_roles(): void
     }
 
     update_option('harmony_crm_projects_permission_migrated', 1, false);
+}
+
+/**
+ * @return array<int, string>
+ */
+function harmony_crm_seed_project_title_pool(): array
+{
+    return [
+        'Refonte site vitrine',
+        'Migration ERP',
+        'Application mobile client',
+        'Audit SEO et contenus',
+        'Campagne e-mailing B2B',
+        'Intégration CRM Salesforce',
+        'Plateforme e-learning',
+        'Portail extranet partenaires',
+        'Charte graphique et identité',
+        'Maintenance évolutive annuelle',
+        'Data warehouse analytics',
+        'Automatisation facturation',
+        'Site e-commerce catalogue',
+        'Accompagnement RGPD',
+        'Helpdesk niveau 2',
+        'API inter-systèmes',
+        'Refonte intranet RH',
+        'Application de réservation',
+        'Stratégie contenu LinkedIn',
+        'Monitoring infrastructure',
+        'POC intelligence artificielle',
+        'Signature électronique',
+        'Tunnel de vente landing pages',
+        'Formation équipes commerciales',
+        'Déploiement Microsoft 365',
+        'Backup et PRA cloud',
+        'Application terrain techniciens',
+        'Optimisation performances web',
+        'Programme fidélité clients',
+        'Pilote Chatbot support',
+    ];
+}
+
+/**
+ * @param array<string, mixed> $def
+ */
+function harmony_crm_seed_project_custom_field_sample_value(array $def, int $project_index): string
+{
+    $type = (string) ($def['type'] ?? 'text');
+    $label = (string) ($def['label'] ?? '');
+    $field_id = (string) ($def['id'] ?? '');
+    $seed = $project_index + (abs(crc32($field_id)) % 997);
+
+    switch ($type) {
+        case 'number':
+            if (str_contains(mb_strtolower($label), 'avancement')) {
+                return (string) (5 + ($seed % 96));
+            }
+            if (str_contains(mb_strtolower($label), 'jour')) {
+                return (string) (5 + ($seed % 120));
+            }
+            if (str_contains(mb_strtolower($label), 'paiement')) {
+                return (string) (15 + ($seed % 75));
+            }
+
+            return (string) round(1000 + ($seed % 50000) + ($seed % 100) / 10, 2);
+        case 'date':
+            $year = 2024 + ($project_index % 3);
+            $month = 1 + ($seed % 12);
+            $day = 1 + ($seed % 28);
+
+            return sprintf('%04d-%02d-%02d', $year, $month, $day);
+        case 'url':
+            return sprintf('https://demo.harmony-crm.test/dossiers/projet-%d', $project_index + 1);
+        case 'textarea':
+            return sprintf(
+                "Contexte seed pour le projet #%d.\n%s : informations complétées automatiquement.",
+                $project_index + 1,
+                $label !== '' ? $label : 'Champ'
+            );
+        case 'select':
+            $options = $def['options'] ?? [];
+            if (!is_array($options) || $options === []) {
+                return '';
+            }
+            $pick = $options[$seed % count($options)];
+            if (!is_array($pick)) {
+                return '';
+            }
+
+            return (string) ($pick['value'] ?? '');
+        case 'document':
+            return '';
+        default:
+            if ($label !== '') {
+                return sprintf('%s — P%02d', $label, $project_index + 1);
+            }
+
+            return sprintf('Valeur seed P%02d', $project_index + 1);
+    }
+}
+
+/**
+ * @return array<string, string>
+ */
+function harmony_crm_seed_project_custom_field_values_for_index(int $project_index): array
+{
+    if (!function_exists('harmony_crm_get_project_custom_field_defs')) {
+        return [];
+    }
+
+    $values = [];
+    foreach (harmony_crm_get_project_custom_field_defs() as $def) {
+        $field_id = (string) ($def['id'] ?? '');
+        if ($field_id === '') {
+            continue;
+        }
+        $values[$field_id] = harmony_crm_seed_project_custom_field_sample_value($def, $project_index);
+    }
+
+    return $values;
+}
+
+/**
+ * @return array<int, int>
+ */
+function harmony_crm_seed_projects_pick_contact_and_organization_ids(int $project_index): array
+{
+    $contact_ids = get_posts([
+        'post_type'              => HARMONY_CRM_CONTACT_POST_TYPE,
+        'post_status'            => 'publish',
+        'posts_per_page'         => 80,
+        'fields'                 => 'ids',
+        'orderby'                => 'ID',
+        'order'                  => 'ASC',
+        'no_found_rows'          => true,
+        'update_post_meta_cache' => false,
+    ]);
+
+    $organization_ids = get_posts([
+        'post_type'              => HARMONY_CRM_ORGANIZATION_POST_TYPE,
+        'post_status'            => 'publish',
+        'posts_per_page'         => 80,
+        'fields'                 => 'ids',
+        'orderby'                => 'ID',
+        'order'                  => 'ASC',
+        'no_found_rows'          => true,
+        'update_post_meta_cache' => false,
+    ]);
+
+    $contact_id = 0;
+    $organization_id = 0;
+
+    if ($contact_ids !== []) {
+        $contact_id = (int) $contact_ids[$project_index % count($contact_ids)];
+    }
+    if ($organization_ids !== []) {
+        $organization_id = (int) $organization_ids[$project_index % count($organization_ids)];
+    }
+
+    return [$contact_id, $organization_id];
+}
+
+/**
+ * Crée des projets publiés avec champs personnalisés renseignés.
+ *
+ * @return int Nombre de projets créés
+ */
+function harmony_crm_seed_projects(int $count = 30): int
+{
+    $count = max(0, $count);
+    if ($count === 0) {
+        return 0;
+    }
+
+    $titles = harmony_crm_seed_project_title_pool();
+    $stages = array_values(array_filter(
+        array_keys(harmony_crm_get_project_pipeline_stages()),
+        static fn(string $slug): bool => !harmony_crm_is_project_archive_stage($slug)
+    ));
+    if ($stages === []) {
+        $stages = [harmony_crm_get_first_project_pipeline_stage_slug()];
+    }
+
+    $priorities = array_keys(harmony_crm_get_contact_priorities());
+    if ($priorities === []) {
+        $priorities = ['medium'];
+    }
+
+    $author = get_current_user_id();
+    if ($author <= 0) {
+        $admins = get_users(['role' => 'administrator', 'number' => 1, 'fields' => 'ID']);
+        $author = $admins !== [] ? (int) $admins[0] : 1;
+    }
+
+    $created = 0;
+    for ($index = 0; $index < $count; $index++) {
+        $title = $titles[$index] ?? sprintf(__('Projet seed %d', 'default'), $index + 1);
+        [$contact_id, $organization_id] = harmony_crm_seed_projects_pick_contact_and_organization_ids($index);
+
+        $post_id = wp_insert_post([
+            'post_type'   => HARMONY_CRM_PROJECT_POST_TYPE,
+            'post_status' => 'publish',
+            'post_title'  => $title,
+            'post_author' => $author,
+        ], true);
+
+        if (is_wp_error($post_id)) {
+            continue;
+        }
+
+        $post_id = (int) $post_id;
+        $stage = $stages[$index % count($stages)];
+        $priority = $priorities[$index % count($priorities)];
+        $deal_value = number_format(8000 + ($index * 1375) + ($index % 7) * 250, 0, ',', ' ') . ' €';
+
+        harmony_crm_apply_project_write_fields_to_post($post_id, [
+            'name'            => $title,
+            'stage'           => $stage,
+            'company'         => '',
+            'contact_id'      => $contact_id,
+            'organization_id' => $organization_id,
+            'notes'           => sprintf(
+                __('Projet généré pour tests (%d). Notes internes et suivi à compléter.', 'default'),
+                $index + 1
+            ),
+            'priority'        => $priority,
+            'deal_value'      => $deal_value,
+        ]);
+
+        if (function_exists('harmony_crm_write_project_post_custom_field_values')) {
+            harmony_crm_write_project_post_custom_field_values(
+                $post_id,
+                harmony_crm_seed_project_custom_field_values_for_index($index)
+            );
+        }
+
+        $created++;
+    }
+
+    if ($created > 0) {
+        harmony_crm_bump_project_board_revision();
+    }
+
+    return $created;
+}
+
+if (defined('WP_CLI') && WP_CLI && class_exists('WP_CLI')) {
+    \WP_CLI::add_command('harmony seed-projects', static function (array $args, array $assoc_args): void {
+        $count = isset($assoc_args['count']) ? max(0, (int) $assoc_args['count']) : 30;
+        $created = harmony_crm_seed_projects($count);
+        \WP_CLI::success(sprintf('%d projet(s) créé(s) avec champs personnalisés renseignés.', $created));
+    });
 }
 
 function harmony_crm_bootstrap_projects_module(): void
