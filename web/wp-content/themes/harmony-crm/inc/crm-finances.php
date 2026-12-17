@@ -274,6 +274,7 @@ function harmony_crm_finance_map_quote(WP_Post $post): array
         'status'             => $status,
         'contact_id'         => (int) get_post_meta($post->ID, '_harmony_contact_id', true),
         'organization_id'    => (int) get_post_meta($post->ID, '_harmony_organization_id', true),
+        'project_id'         => (int) get_post_meta($post->ID, '_harmony_project_id', true),
         'dossier'            => (string) get_post_meta($post->ID, '_harmony_dossier', true),
         'notes'              => (string) get_post_meta($post->ID, '_harmony_notes', true),
         'quote_id'           => 0,
@@ -300,6 +301,7 @@ function harmony_crm_finance_map_invoice(WP_Post $post): array
         'due_date'           => (string) get_post_meta($post->ID, '_harmony_due_date', true),
         'contact_id'         => (int) get_post_meta($post->ID, '_harmony_contact_id', true),
         'organization_id'    => (int) get_post_meta($post->ID, '_harmony_organization_id', true),
+        'project_id'         => (int) get_post_meta($post->ID, '_harmony_project_id', true),
         'dossier'            => (string) get_post_meta($post->ID, '_harmony_dossier', true),
         'notes'              => (string) get_post_meta($post->ID, '_harmony_notes', true),
         'quote_id'           => (int) get_post_meta($post->ID, '_harmony_quote_id', true),
@@ -338,8 +340,157 @@ function harmony_crm_finance_organization_label(int $organization_id): string
     return is_string($title) ? $title : '';
 }
 
+/**
+ * @return array{
+ *     invoices_count: int,
+ *     invoices_total_ht_cents: int,
+ *     invoices_total_ttc_cents: int,
+ *     invoices_total_ht_label: string,
+ *     invoices_total_ttc_label: string
+ * }
+ */
+function harmony_crm_finance_quote_totals_for_filters(int $contact_id = 0, int $project_id = 0): array
+{
+    $empty = [
+        'quotes_count'            => 0,
+        'quotes_total_ht_cents'   => 0,
+        'quotes_total_ht_label'   => harmony_crm_finance_format_cents(0),
+    ];
+
+    if (!function_exists('harmony_crm_finance_load_all_quotes')) {
+        return $empty;
+    }
+
+    $contact_id = max(0, $contact_id);
+    $project_id = max(0, $project_id);
+    $count = 0;
+    $ht = 0;
+
+    foreach (harmony_crm_finance_load_all_quotes() as $doc) {
+        if (!is_array($doc)) {
+            continue;
+        }
+        if ($project_id > 0) {
+            if ((int) ($doc['project_id'] ?? 0) !== $project_id) {
+                continue;
+            }
+        } elseif ($contact_id > 0) {
+            if ((int) ($doc['contact_id'] ?? 0) !== $contact_id) {
+                continue;
+            }
+        } else {
+            continue;
+        }
+        $count++;
+        $ht += max(0, (int) ($doc['amount_ht_cents'] ?? 0));
+    }
+
+    return [
+        'quotes_count'            => $count,
+        'quotes_total_ht_cents'   => $ht,
+        'quotes_total_ht_label'   => harmony_crm_finance_format_cents($ht),
+    ];
+}
+
+function harmony_crm_finance_invoice_totals_for_filters(int $contact_id = 0, int $project_id = 0): array
+{
+    $empty = [
+        'invoices_count'            => 0,
+        'invoices_total_ht_cents'   => 0,
+        'invoices_total_ttc_cents'  => 0,
+        'invoices_total_ht_label'   => harmony_crm_finance_format_cents(0),
+        'invoices_total_ttc_label'  => harmony_crm_finance_format_cents(0),
+    ];
+
+    if (!function_exists('harmony_crm_finance_load_all_invoices')) {
+        return $empty;
+    }
+
+    $contact_id = max(0, $contact_id);
+    $project_id = max(0, $project_id);
+    $count = 0;
+    $ht = 0;
+    $ttc = 0;
+
+    foreach (harmony_crm_finance_load_all_invoices() as $doc) {
+        if (!is_array($doc)) {
+            continue;
+        }
+        if ($project_id > 0) {
+            if ((int) ($doc['project_id'] ?? 0) !== $project_id) {
+                continue;
+            }
+        } elseif ($contact_id > 0) {
+            if ((int) ($doc['contact_id'] ?? 0) !== $contact_id) {
+                continue;
+            }
+        } else {
+            continue;
+        }
+        $count++;
+        $ht += max(0, (int) ($doc['amount_ht_cents'] ?? 0));
+        $ttc += max(0, (int) ($doc['amount_ttc_cents'] ?? 0));
+    }
+
+    return [
+        'invoices_count'            => $count,
+        'invoices_total_ht_cents'   => $ht,
+        'invoices_total_ttc_cents'  => $ttc,
+        'invoices_total_ht_label'   => harmony_crm_finance_format_cents($ht),
+        'invoices_total_ttc_label'  => harmony_crm_finance_format_cents($ttc),
+    ];
+}
+
+/**
+ * @param array<string, mixed> $entity
+ * @return array<string, mixed>
+ */
+function harmony_crm_finance_append_invoice_totals_to_entity(array $entity, string $kind): array
+{
+    if (!function_exists('harmony_crm_current_user_can_view') || !harmony_crm_current_user_can_view('finances')) {
+        return array_merge(
+            $entity,
+            harmony_crm_finance_quote_totals_for_filters(0, 0),
+            harmony_crm_finance_invoice_totals_for_filters(0, 0),
+        );
+    }
+
+    $entity_id = (int) ($entity['id'] ?? 0);
+    if ($entity_id <= 0) {
+        return array_merge(
+            $entity,
+            harmony_crm_finance_quote_totals_for_filters(0, 0),
+            harmony_crm_finance_invoice_totals_for_filters(0, 0),
+        );
+    }
+
+    if ($kind === 'project') {
+        $quote_totals = harmony_crm_finance_quote_totals_for_filters(0, $entity_id);
+        $invoice_totals = harmony_crm_finance_invoice_totals_for_filters(0, $entity_id);
+    } else {
+        $quote_totals = harmony_crm_finance_quote_totals_for_filters($entity_id, 0);
+        $invoice_totals = harmony_crm_finance_invoice_totals_for_filters($entity_id, 0);
+    }
+
+    return array_merge($entity, $quote_totals, $invoice_totals);
+}
+
+function harmony_crm_finance_project_label(int $project_id): string
+{
+    if ($project_id <= 0) {
+        return '';
+    }
+    if (!defined('HARMONY_CRM_PROJECT_POST_TYPE') || get_post_type($project_id) !== HARMONY_CRM_PROJECT_POST_TYPE) {
+        return '';
+    }
+
+    return get_the_title($project_id);
+}
+
 function harmony_crm_finance_format_document_for_api(array $doc): array
 {
+    $doc['project_name'] = harmony_crm_finance_project_label((int) ($doc['project_id'] ?? 0));
+
     if (($doc['type'] ?? '') === 'quote') {
         $doc['is_sent'] = harmony_crm_finance_quote_is_sent($doc);
         $doc['amount_ht_label'] = harmony_crm_finance_format_cents((int) $doc['amount_ht_cents']);
@@ -432,6 +583,7 @@ function harmony_crm_finance_save_quote_from_request(): void
     }
     $contact_id = isset($_POST['contact_id']) ? (int) $_POST['contact_id'] : 0;
     $organization_id = isset($_POST['organization_id']) ? (int) $_POST['organization_id'] : 0;
+    $project_id = isset($_POST['project_id']) ? (int) $_POST['project_id'] : 0;
     $dossier = isset($_POST['dossier']) ? sanitize_text_field(wp_unslash((string) $_POST['dossier'])) : '';
     $notes = isset($_POST['notes']) ? sanitize_textarea_field(wp_unslash((string) $_POST['notes'])) : '';
 
@@ -473,6 +625,13 @@ function harmony_crm_finance_save_quote_from_request(): void
         harmony_crm_finance_append_history($id, 'quote_created');
     }
 
+    if ($id > 0 && $project_id <= 0 && !array_key_exists('project_id', $_POST)) {
+        $project_id = (int) get_post_meta($id, '_harmony_project_id', true);
+    }
+    if ($project_id > 0 && get_post_type($project_id) !== HARMONY_CRM_PROJECT_POST_TYPE) {
+        $project_id = 0;
+    }
+
     update_post_meta($id, '_harmony_reference', $reference);
     update_post_meta($id, '_harmony_title', $title);
     update_post_meta($id, '_harmony_amount_ht_cents', max(0, $amount_ht_cents));
@@ -484,6 +643,7 @@ function harmony_crm_finance_save_quote_from_request(): void
     update_post_meta($id, '_harmony_quote_status', $status);
     update_post_meta($id, '_harmony_contact_id', $contact_id);
     update_post_meta($id, '_harmony_organization_id', $organization_id);
+    update_post_meta($id, '_harmony_project_id', max(0, $project_id));
     update_post_meta($id, '_harmony_dossier', $dossier);
     update_post_meta($id, '_harmony_notes', $notes);
 
@@ -505,6 +665,7 @@ function harmony_crm_finance_save_invoice_from_request(): void
     $due_date = harmony_crm_finance_normalize_date((string) ($_POST['due_date'] ?? ''));
     $contact_id = isset($_POST['contact_id']) ? (int) $_POST['contact_id'] : 0;
     $organization_id = isset($_POST['organization_id']) ? (int) $_POST['organization_id'] : 0;
+    $project_id = isset($_POST['project_id']) ? (int) $_POST['project_id'] : 0;
     $quote_id = isset($_POST['quote_id']) ? (int) $_POST['quote_id'] : 0;
     $dossier = isset($_POST['dossier']) ? sanitize_text_field(wp_unslash((string) $_POST['dossier'])) : '';
     $notes = isset($_POST['notes']) ? sanitize_textarea_field(wp_unslash((string) $_POST['notes'])) : '';
@@ -537,6 +698,13 @@ function harmony_crm_finance_save_invoice_from_request(): void
         harmony_crm_finance_append_history($id, 'invoice_created');
     }
 
+    if ($id > 0 && $project_id <= 0 && !array_key_exists('project_id', $_POST)) {
+        $project_id = (int) get_post_meta($id, '_harmony_project_id', true);
+    }
+    if ($project_id > 0 && get_post_type($project_id) !== HARMONY_CRM_PROJECT_POST_TYPE) {
+        $project_id = 0;
+    }
+
     update_post_meta($id, '_harmony_reference', $reference);
     update_post_meta($id, '_harmony_title', $title);
     update_post_meta($id, '_harmony_amount_ht_cents', max(0, $amount_ht_cents));
@@ -545,6 +713,7 @@ function harmony_crm_finance_save_invoice_from_request(): void
     update_post_meta($id, '_harmony_due_date', $due_date);
     update_post_meta($id, '_harmony_contact_id', $contact_id);
     update_post_meta($id, '_harmony_organization_id', $organization_id);
+    update_post_meta($id, '_harmony_project_id', max(0, $project_id));
     update_post_meta($id, '_harmony_quote_id', $quote_id);
     update_post_meta($id, '_harmony_dossier', $dossier);
     update_post_meta($id, '_harmony_notes', $notes);
@@ -925,6 +1094,7 @@ function harmony_crm_finance_filter_documents(array $docs, string $type): array
     $status = sanitize_key((string) ($_POST['doc_status'] ?? ''));
     $contact_id = isset($_POST['filter_contact_id']) ? (int) $_POST['filter_contact_id'] : 0;
     $organization_id = isset($_POST['filter_organization_id']) ? (int) $_POST['filter_organization_id'] : 0;
+    $project_id = isset($_POST['filter_project_id']) ? (int) $_POST['filter_project_id'] : 0;
     $relance = !empty($_POST['filter_relance']);
     $period = harmony_crm_finance_parse_period_from_request();
 
@@ -940,6 +1110,9 @@ function harmony_crm_finance_filter_documents(array $docs, string $type): array
             continue;
         }
         if ($organization_id > 0 && (int) ($doc['organization_id'] ?? 0) !== $organization_id) {
+            continue;
+        }
+        if ($project_id > 0 && (int) ($doc['project_id'] ?? 0) !== $project_id) {
             continue;
         }
         if ($search !== '') {
@@ -1230,7 +1403,7 @@ function harmony_crm_finance_ajax_search_picker_organizations(): void
     }
     $result = harmony_crm_query_organizations($search, 1, 15, false);
     $orgs = [];
-    foreach (($result['organizations'] ?? []) as $row) {
+    foreach (($result['items'] ?? []) as $row) {
         if (!is_array($row)) {
             continue;
         }
@@ -1323,14 +1496,18 @@ function harmony_crm_finance_ajax_list_for_contact(): void
         wp_send_json_error(['message' => __('Contact introuvable.', 'default')], 404);
     }
     $_POST['filter_contact_id'] = (string) $contact_id;
-    unset($_POST['filter_organization_id']);
+    unset($_POST['filter_organization_id'], $_POST['filter_project_id']);
     $_POST['period_preset'] = 'all';
     $_POST['period_from'] = '';
     $_POST['period_to'] = '';
     $_POST['month'] = '';
     wp_send_json_success([
-        'quotes'   => harmony_crm_finance_filter_documents(harmony_crm_finance_load_all_quotes(), 'quote'),
-        'invoices' => harmony_crm_finance_filter_documents(harmony_crm_finance_load_all_invoices(), 'invoice'),
+        'quotes'   => harmony_crm_finance_format_documents_for_embed(
+            harmony_crm_finance_filter_documents(harmony_crm_finance_load_all_quotes(), 'quote'),
+        ),
+        'invoices' => harmony_crm_finance_format_documents_for_embed(
+            harmony_crm_finance_filter_documents(harmony_crm_finance_load_all_invoices(), 'invoice'),
+        ),
     ]);
 }
 
@@ -1342,15 +1519,343 @@ function harmony_crm_finance_ajax_list_for_organization(): void
         wp_send_json_error(['message' => __('Organisation introuvable.', 'default')], 404);
     }
     $_POST['filter_organization_id'] = (string) $organization_id;
-    unset($_POST['filter_contact_id']);
+    unset($_POST['filter_contact_id'], $_POST['filter_project_id']);
     $_POST['period_preset'] = 'all';
     $_POST['period_from'] = '';
     $_POST['period_to'] = '';
     $_POST['month'] = '';
     wp_send_json_success([
-        'quotes'   => harmony_crm_finance_filter_documents(harmony_crm_finance_load_all_quotes(), 'quote'),
-        'invoices' => harmony_crm_finance_filter_documents(harmony_crm_finance_load_all_invoices(), 'invoice'),
+        'quotes'   => harmony_crm_finance_format_documents_for_embed(
+            harmony_crm_finance_filter_documents(harmony_crm_finance_load_all_quotes(), 'quote'),
+        ),
+        'invoices' => harmony_crm_finance_format_documents_for_embed(
+            harmony_crm_finance_filter_documents(harmony_crm_finance_load_all_invoices(), 'invoice'),
+        ),
     ]);
+}
+
+/**
+ * @param list<array<string, mixed>> $docs
+ * @return list<array<string, mixed>>
+ */
+function harmony_crm_finance_format_documents_for_embed(array $docs): array
+{
+    $out = [];
+    foreach ($docs as $doc) {
+        if (!is_array($doc)) {
+            continue;
+        }
+        $out[] = harmony_crm_finance_format_document_for_api($doc);
+    }
+
+    return $out;
+}
+
+function harmony_crm_finance_document_matches_project_client(array $doc, int $contact_id, int $organization_id): bool
+{
+    if ($contact_id <= 0 && $organization_id <= 0) {
+        return true;
+    }
+    if ($contact_id > 0 && (int) ($doc['contact_id'] ?? 0) === $contact_id) {
+        return true;
+    }
+
+    return $organization_id > 0 && (int) ($doc['organization_id'] ?? 0) === $organization_id;
+}
+
+function harmony_crm_finance_document_picker_label(array $doc): string
+{
+    $kind = ($doc['type'] ?? '') === 'invoice' ? __('Facture', 'default') : __('Devis', 'default');
+    $reference = trim((string) ($doc['reference'] ?? ''));
+    $client = trim(((string) ($doc['organization_name'] ?? '')) . ' ' . ((string) ($doc['contact_name'] ?? '')));
+    $amount = ($doc['type'] ?? '') === 'invoice'
+        ? (string) ($doc['amount_ttc_label'] ?? '')
+        : (string) ($doc['amount_ht_label'] ?? '');
+    $parts = array_values(array_filter([$kind, $reference, $client, $amount], static fn (string $p): bool => $p !== ''));
+
+    return implode(' · ', $parts);
+}
+
+/**
+ * @return list<array<string, mixed>>
+ */
+function harmony_crm_finance_search_linkable_for_project(int $project_id, string $query, int $limit = 12): array
+{
+    $project_id = max(0, $project_id);
+    $limit = max(1, min(30, $limit));
+    $query = trim($query);
+
+    if ($project_id <= 0 || get_post_type($project_id) !== HARMONY_CRM_PROJECT_POST_TYPE) {
+        return [];
+    }
+
+    $contact_id = (int) get_post_meta($project_id, '_harmony_contact_id', true);
+    $organization_id = (int) get_post_meta($project_id, '_harmony_organization_id', true);
+    $query_lower = strtolower($query);
+    $candidates = [];
+
+    foreach (array_merge(harmony_crm_finance_load_all_quotes(), harmony_crm_finance_load_all_invoices()) as $doc) {
+        if (!is_array($doc)) {
+            continue;
+        }
+        if ((int) ($doc['project_id'] ?? 0) > 0) {
+            continue;
+        }
+
+        $matches_client = harmony_crm_finance_document_matches_project_client($doc, $contact_id, $organization_id);
+
+        if ($query !== '') {
+            $hay = strtolower(
+                (string) ($doc['reference'] ?? '') . ' '
+                . (string) ($doc['title'] ?? '') . ' '
+                . (string) ($doc['contact_name'] ?? '') . ' '
+                . (string) ($doc['organization_name'] ?? '') . ' '
+                . harmony_crm_finance_document_picker_label($doc),
+            );
+            if (!str_contains($hay, $query_lower)) {
+                continue;
+            }
+        } elseif ($contact_id > 0 || $organization_id > 0) {
+            if (!$matches_client) {
+                continue;
+            }
+        }
+
+        $doc['client_match'] = $matches_client;
+        $candidates[] = $doc;
+    }
+
+    usort($candidates, static function (array $a, array $b): int {
+        $match_a = !empty($a['client_match']) ? 1 : 0;
+        $match_b = !empty($b['client_match']) ? 1 : 0;
+        if ($match_a !== $match_b) {
+            return $match_b <=> $match_a;
+        }
+        $da = (string) ($a['issue_date'] ?? $a['sent_date'] ?? '');
+        $db = (string) ($b['issue_date'] ?? $b['sent_date'] ?? '');
+
+        return strcmp($db, $da);
+    });
+
+    $out = [];
+    foreach (array_slice($candidates, 0, $limit) as $doc) {
+        $formatted = harmony_crm_finance_format_document_for_api($doc);
+        $formatted['picker_label'] = harmony_crm_finance_document_picker_label($formatted);
+        $out[] = $formatted;
+    }
+
+    return $out;
+}
+
+function harmony_crm_finance_link_document_to_project(int $document_id, int $project_id): void
+{
+    if ($document_id <= 0 || $project_id <= 0) {
+        return;
+    }
+    $type = get_post_type($document_id);
+    if (!in_array($type, [HARMONY_CRM_QUOTE_POST_TYPE, HARMONY_CRM_INVOICE_POST_TYPE], true)) {
+        return;
+    }
+    if (!harmony_crm_finance_document_visible($document_id)) {
+        return;
+    }
+    if (get_post_type($project_id) !== HARMONY_CRM_PROJECT_POST_TYPE) {
+        return;
+    }
+
+    update_post_meta($document_id, '_harmony_project_id', $project_id);
+
+    $project_contact = (int) get_post_meta($project_id, '_harmony_contact_id', true);
+    $project_org = (int) get_post_meta($project_id, '_harmony_organization_id', true);
+    if ($project_contact > 0 && (int) get_post_meta($document_id, '_harmony_contact_id', true) <= 0) {
+        update_post_meta($document_id, '_harmony_contact_id', $project_contact);
+    }
+    if ($project_org > 0 && (int) get_post_meta($document_id, '_harmony_organization_id', true) <= 0) {
+        update_post_meta($document_id, '_harmony_organization_id', $project_org);
+    }
+}
+
+function harmony_crm_finance_ajax_list_for_project(): void
+{
+    harmony_crm_finance_assert_view_ajax();
+    $project_id = isset($_POST['project_id']) ? (int) $_POST['project_id'] : 0;
+    if ($project_id <= 0 || get_post_type($project_id) !== HARMONY_CRM_PROJECT_POST_TYPE) {
+        wp_send_json_error(['message' => __('Projet introuvable.', 'default')], 404);
+    }
+    if (function_exists('harmony_crm_project_visible_for_data_scope') && !harmony_crm_project_visible_for_data_scope((string) $project_id)) {
+        wp_send_json_error(['message' => __('Projet introuvable.', 'default')], 404);
+    }
+    $_POST['filter_project_id'] = (string) $project_id;
+    unset($_POST['filter_contact_id'], $_POST['filter_organization_id']);
+    $_POST['period_preset'] = 'all';
+    $_POST['period_from'] = '';
+    $_POST['period_to'] = '';
+    $_POST['month'] = '';
+    wp_send_json_success([
+        'quotes'   => harmony_crm_finance_format_documents_for_embed(
+            harmony_crm_finance_filter_documents(harmony_crm_finance_load_all_quotes(), 'quote'),
+        ),
+        'invoices' => harmony_crm_finance_format_documents_for_embed(
+            harmony_crm_finance_filter_documents(harmony_crm_finance_load_all_invoices(), 'invoice'),
+        ),
+    ]);
+}
+
+function harmony_crm_finance_ajax_search_linkable_for_project(): void
+{
+    harmony_crm_finance_assert_view_ajax();
+    $project_id = isset($_POST['project_id']) ? (int) $_POST['project_id'] : 0;
+    $query = isset($_POST['q']) ? sanitize_text_field(wp_unslash((string) $_POST['q'])) : '';
+    $limit = isset($_POST['limit']) ? (int) $_POST['limit'] : 12;
+    if ($project_id <= 0 || get_post_type($project_id) !== HARMONY_CRM_PROJECT_POST_TYPE) {
+        wp_send_json_error(['message' => __('Projet introuvable.', 'default')], 404);
+    }
+    if (function_exists('harmony_crm_project_visible_for_data_scope') && !harmony_crm_project_visible_for_data_scope((string) $project_id)) {
+        wp_send_json_error(['message' => __('Projet introuvable.', 'default')], 404);
+    }
+    wp_send_json_success([
+        'documents' => harmony_crm_finance_search_linkable_for_project($project_id, $query, $limit),
+    ]);
+}
+
+function harmony_crm_finance_ajax_link_document_to_project(): void
+{
+    harmony_crm_finance_assert_write_ajax();
+    $project_id = isset($_POST['project_id']) ? (int) $_POST['project_id'] : 0;
+    $document_id = isset($_POST['document_id']) ? (int) $_POST['document_id'] : 0;
+    if ($project_id <= 0 || get_post_type($project_id) !== HARMONY_CRM_PROJECT_POST_TYPE) {
+        wp_send_json_error(['message' => __('Projet introuvable.', 'default')], 404);
+    }
+    if (function_exists('harmony_crm_assert_can_edit_crm_project')) {
+        harmony_crm_assert_can_edit_crm_project((string) $project_id);
+    }
+    if ($document_id <= 0 || !harmony_crm_finance_document_visible($document_id)) {
+        wp_send_json_error(['message' => __('Document introuvable.', 'default')], 404);
+    }
+    $existing_project = (int) get_post_meta($document_id, '_harmony_project_id', true);
+    if ($existing_project > 0 && $existing_project !== $project_id) {
+        wp_send_json_error(['message' => __('Ce document est déjà rattaché à un autre projet.', 'default')], 400);
+    }
+
+    $contact_id = (int) get_post_meta($project_id, '_harmony_contact_id', true);
+    $organization_id = (int) get_post_meta($project_id, '_harmony_organization_id', true);
+    $doc = harmony_crm_finance_get_document($document_id);
+    if ($doc === null) {
+        wp_send_json_error(['message' => __('Document introuvable.', 'default')], 404);
+    }
+
+    harmony_crm_finance_link_document_to_project($document_id, $project_id);
+    harmony_crm_finance_append_history($document_id, 'linked_to_project');
+
+    wp_send_json_success(['document' => harmony_crm_finance_get_document($document_id)]);
+}
+
+/**
+ * @return list<array{id: int, label: string}>
+ */
+function harmony_crm_finance_search_projects_picker(string $query, int $limit = 12): array
+{
+    if (!defined('HARMONY_CRM_PROJECT_POST_TYPE')) {
+        return [];
+    }
+
+    $limit = max(1, min(30, $limit));
+    $query = trim($query);
+    $args = [
+        'post_type'              => HARMONY_CRM_PROJECT_POST_TYPE,
+        'post_status'            => 'publish',
+        'posts_per_page'         => $limit,
+        'orderby'                => 'title',
+        'order'                  => 'ASC',
+        'no_found_rows'          => true,
+        'update_post_meta_cache' => false,
+    ];
+    if ($query !== '') {
+        $args['s'] = $query;
+    }
+
+    $posts = get_posts($args);
+    $rows = [];
+    foreach ($posts as $post) {
+        if (!$post instanceof WP_Post) {
+            continue;
+        }
+        if (function_exists('harmony_crm_project_visible_for_data_scope') && !harmony_crm_project_visible_for_data_scope((string) $post->ID)) {
+            continue;
+        }
+        $rows[] = [
+            'id'    => $post->ID,
+            'label' => get_the_title($post),
+        ];
+        if (count($rows) >= $limit) {
+            break;
+        }
+    }
+
+    return $rows;
+}
+
+function harmony_crm_finance_ajax_search_projects_picker(): void
+{
+    harmony_crm_finance_assert_view_ajax();
+    $query = isset($_POST['q']) ? sanitize_text_field(wp_unslash((string) $_POST['q'])) : '';
+    $limit = isset($_POST['limit']) ? (int) $_POST['limit'] : 12;
+    wp_send_json_success([
+        'projects' => harmony_crm_finance_search_projects_picker($query, $limit),
+    ]);
+}
+
+function harmony_crm_finance_ajax_update_document_project(): void
+{
+    harmony_crm_finance_assert_write_ajax();
+    $document_id = isset($_POST['document_id']) ? (int) $_POST['document_id'] : 0;
+    $project_id = isset($_POST['project_id']) ? (int) $_POST['project_id'] : 0;
+    if ($document_id <= 0 || !harmony_crm_finance_document_visible($document_id)) {
+        wp_send_json_error(['message' => __('Document introuvable.', 'default')], 404);
+    }
+
+    if ($project_id > 0) {
+        if (!defined('HARMONY_CRM_PROJECT_POST_TYPE') || get_post_type($project_id) !== HARMONY_CRM_PROJECT_POST_TYPE) {
+            wp_send_json_error(['message' => __('Projet introuvable.', 'default')], 404);
+        }
+        if (function_exists('harmony_crm_project_visible_for_data_scope') && !harmony_crm_project_visible_for_data_scope((string) $project_id)) {
+            wp_send_json_error(['message' => __('Projet introuvable.', 'default')], 404);
+        }
+        harmony_crm_finance_link_document_to_project($document_id, $project_id);
+        harmony_crm_finance_append_history($document_id, 'linked_to_project');
+    } else {
+        delete_post_meta($document_id, '_harmony_project_id');
+        harmony_crm_finance_append_history($document_id, 'unlinked_from_project');
+    }
+
+    $doc = harmony_crm_finance_get_document($document_id);
+    if ($doc === null) {
+        wp_send_json_error(['message' => __('Document introuvable.', 'default')], 404);
+    }
+
+    wp_send_json_success(['document' => $doc]);
+}
+
+function harmony_crm_finance_ajax_unlink_document_from_project(): void
+{
+    harmony_crm_finance_assert_write_ajax();
+    $project_id = isset($_POST['project_id']) ? (int) $_POST['project_id'] : 0;
+    $document_id = isset($_POST['document_id']) ? (int) $_POST['document_id'] : 0;
+    if ($project_id <= 0 || $document_id <= 0) {
+        wp_send_json_error(['message' => __('Paramètres invalides.', 'default')], 400);
+    }
+    if (function_exists('harmony_crm_assert_can_edit_crm_project')) {
+        harmony_crm_assert_can_edit_crm_project((string) $project_id);
+    }
+    if (!harmony_crm_finance_document_visible($document_id)) {
+        wp_send_json_error(['message' => __('Document introuvable.', 'default')], 404);
+    }
+    if ((int) get_post_meta($document_id, '_harmony_project_id', true) !== $project_id) {
+        wp_send_json_error(['message' => __('Ce document n’est pas rattaché à ce projet.', 'default')], 400);
+    }
+    delete_post_meta($document_id, '_harmony_project_id');
+    harmony_crm_finance_append_history($document_id, 'unlinked_from_project');
+    wp_send_json_success(['unlinked' => true]);
 }
 
 function harmony_crm_finance_ajax_upload_pdf(): void
@@ -1982,6 +2487,12 @@ add_action('wp_ajax_harmony_finances_mark_paid', 'harmony_crm_finance_mark_paid_
 add_action('wp_ajax_harmony_finances_export_csv', 'harmony_crm_finance_ajax_export_csv');
 add_action('wp_ajax_harmony_finances_list_for_contact', 'harmony_crm_finance_ajax_list_for_contact');
 add_action('wp_ajax_harmony_finances_list_for_organization', 'harmony_crm_finance_ajax_list_for_organization');
+add_action('wp_ajax_harmony_finances_list_for_project', 'harmony_crm_finance_ajax_list_for_project');
+add_action('wp_ajax_harmony_finances_search_linkable_for_project', 'harmony_crm_finance_ajax_search_linkable_for_project');
+add_action('wp_ajax_harmony_finances_link_document_to_project', 'harmony_crm_finance_ajax_link_document_to_project');
+add_action('wp_ajax_harmony_finances_unlink_document_from_project', 'harmony_crm_finance_ajax_unlink_document_from_project');
+add_action('wp_ajax_harmony_finances_search_projects', 'harmony_crm_finance_ajax_search_projects_picker');
+add_action('wp_ajax_harmony_finances_update_document_project', 'harmony_crm_finance_ajax_update_document_project');
 add_action('wp_ajax_harmony_finances_search_contacts', 'harmony_crm_finance_ajax_search_picker_contacts');
 add_action('wp_ajax_harmony_finances_search_organizations', 'harmony_crm_finance_ajax_search_picker_organizations');
 add_action('wp_ajax_harmony_finances_adjust_payment', 'harmony_crm_finance_adjust_payment_from_request');

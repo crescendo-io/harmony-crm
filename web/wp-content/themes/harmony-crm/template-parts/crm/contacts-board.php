@@ -335,6 +335,13 @@ $contact_priorities = harmony_crm_get_contact_priorities();
                                 <h3 class="contact-overview__label"><?php esc_html_e('Valeur estimée', 'default'); ?></h3>
                                 <p class="contact-overview__value" data-contact-overview-deal>—</p>
                             </div>
+                            <?php if ($can_view_finances) : ?>
+                                <div class="contact-overview__card">
+                                    <h3 class="contact-overview__label"><?php esc_html_e('Total factures', 'default'); ?></h3>
+                                    <p class="contact-overview__value" data-contact-overview-invoices-total>—</p>
+                                    <p class="contact-overview__meta"><?php esc_html_e('Montant TTC cumulé', 'default'); ?></p>
+                                </div>
+                            <?php endif; ?>
                             <div class="contact-overview__card">
                                 <h3 class="contact-overview__label"><?php esc_html_e('Origine', 'default'); ?></h3>
                                 <p class="contact-overview__value" data-contact-overview-source>—</p>
@@ -454,14 +461,15 @@ $contact_priorities = harmony_crm_get_contact_priorities();
 
                 <?php if ($can_view_finances) : ?>
                     <section class="contact-tab-panel" role="tabpanel" aria-labelledby="contact-tab-finances" data-contact-tab-panel="finances" hidden>
-                        <div class="finances-embed" data-contact-finances-embed>
-                            <p class="finances-embed__intro"><?php esc_html_e('Devis et factures rattachés à ce contact.', 'default'); ?></p>
-                            <p class="finances-embed__status" data-contact-finances-status hidden></p>
+                        <div class="finances-embed finances-embed--contact" data-contact-finances-embed>
+                            <p class="finances-embed__status" data-contact-finances-status hidden role="status"></p>
                             <div class="finances-embed__lists" data-contact-finances-lists hidden></div>
-                            <p class="finances-embed__empty" data-contact-finances-empty hidden><?php esc_html_e('Aucun document pour ce contact.', 'default'); ?></p>
-                            <p class="finances-embed__link-wrap">
-                                <a class="crm-modal__btn crm-modal__btn--ghost" data-contact-finances-open-board href="<?php echo esc_url(harmony_crm_get_finances_page_url()); ?>"><?php esc_html_e('Ouvrir la trésorerie', 'default'); ?></a>
+                            <p class="finances-embed__empty finances-embed__empty--panel" data-contact-finances-empty hidden>
+                                <?php esc_html_e('Aucun devis ni facture pour ce contact.', 'default'); ?>
                             </p>
+                            <div class="finances-embed__footer">
+                                <a class="crm-modal__btn crm-modal__btn--ghost" data-contact-finances-open-board href="<?php echo esc_url(harmony_crm_get_finances_page_url()); ?>"><?php esc_html_e('Ouvrir la trésorerie', 'default'); ?></a>
+                            </div>
                         </div>
                     </section>
                 <?php endif; ?>

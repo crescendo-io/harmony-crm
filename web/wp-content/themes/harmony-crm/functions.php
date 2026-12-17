@@ -15,6 +15,7 @@ require_once (__DIR__ . '/inc/login.php');
 require_once (__DIR__ . '/inc/crm.php');
 require_once (__DIR__ . '/inc/crm-dates.php');
 require_once (__DIR__ . '/inc/crm-contacts.php');
+require_once (__DIR__ . '/inc/crm-projects.php');
 require_once (__DIR__ . '/inc/crm-contact-custom-fields.php');
 require_once (__DIR__ . '/inc/crm-contact-mbox-import.php');
 require_once (__DIR__ . '/inc/crm-contact-mbox-index.php');

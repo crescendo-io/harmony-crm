@@ -19,6 +19,7 @@ export default function financesBoard(board) {
     const canEdit = board.dataset.canEdit === '1';
     const contactsUrl = String(board.dataset.contactsUrl || '').replace(/\/$/, '');
     const organizationsUrl = String(board.dataset.organizationsUrl || '').replace(/\/$/, '');
+    const projectsUrl = String(board.dataset.projectsUrl || '').replace(/\/$/, '');
     const CRM_MODAL_TRANSITION_MS = 300;
     const crmModalMotionReduced = () => (
         typeof window.matchMedia === 'function'
@@ -783,6 +784,20 @@ export default function financesBoard(board) {
         }
     };
 
+    const buildProjectDetailUrl = (projectId) => {
+        const id = Number(projectId);
+        if (!projectsUrl || id <= 0) {
+            return '';
+        }
+        try {
+            const url = new URL(projectsUrl, window.location.origin);
+            url.searchParams.set('harmony_project', String(id));
+            return url.toString();
+        } catch {
+            return '';
+        }
+    };
+
     const buildOrganizationDetailUrl = (organizationId) => {
         const id = Number(organizationId);
         if (!organizationsUrl || id <= 0) {
@@ -866,9 +881,163 @@ export default function financesBoard(board) {
             payment_removed: 'Paiement supprimé',
             payments_cleared: 'Encaissements annulés — facture à payer',
             document_trashed: 'Document supprimé',
+            linked_to_project: 'Rattaché à un projet',
+            unlinked_from_project: 'Retiré du projet',
         };
 
         return map[action] || action;
+    };
+
+    const closeFinancePickerList = (input) => {
+        input?.parentElement?.querySelector('.finances-picker__list')?.remove();
+    };
+
+    const bindFinanceProjectSearch = (input, hidden, { onSelect, onClearInput } = {}) => {
+        if (!(input instanceof HTMLInputElement) || !(hidden instanceof HTMLInputElement)) {
+            return () => {};
+        }
+        let timer = null;
+        const runSearch = async (query) => {
+            closeFinancePickerList(input);
+            try {
+                const data = await crmRequest('harmony_finances_search_projects', {
+                    q: query,
+                    limit: 10,
+                });
+                const rows = (data.projects || []).map((row) => ({
+                    id: row.id,
+                    label: row.label || String(row.id),
+                }));
+                if (!rows.length) {
+                    return;
+                }
+                const list = document.createElement('ul');
+                list.className = 'finances-picker__list';
+                rows.forEach((row) => {
+                    const li = document.createElement('li');
+                    li.className = 'finances-picker__item';
+                    li.textContent = row.label;
+                    li.addEventListener('mousedown', (e) => {
+                        e.preventDefault();
+                        hidden.value = String(row.id);
+                        input.value = row.label;
+                        closeFinancePickerList(input);
+                        onSelect?.(row);
+                    });
+                    list.appendChild(li);
+                });
+                input.parentElement?.appendChild(list);
+            } catch {
+                closeFinancePickerList(input);
+            }
+        };
+        const onInput = () => {
+            hidden.value = '';
+            onClearInput?.();
+            clearTimeout(timer);
+            timer = setTimeout(() => {
+                const q = input.value.trim();
+                if (q.length < 1) {
+                    closeFinancePickerList(input);
+                    return;
+                }
+                runSearch(q);
+            }, 220);
+        };
+        const onFocus = () => {
+            if (input.value.trim() === '') {
+                runSearch('');
+            }
+        };
+        const onBlur = () => setTimeout(() => closeFinancePickerList(input), 160);
+        input.addEventListener('input', onInput);
+        input.addEventListener('focus', onFocus);
+        input.addEventListener('blur', onBlur);
+
+        return () => {
+            clearTimeout(timer);
+            input.removeEventListener('input', onInput);
+            input.removeEventListener('focus', onFocus);
+            input.removeEventListener('blur', onBlur);
+            closeFinancePickerList(input);
+        };
+    };
+
+    const renderProjectDetailSectionHtml = (doc) => {
+        const projectId = Number(doc.project_id) || 0;
+        const projectName = String(doc.project_name || '').trim();
+        const projectHref = buildProjectDetailUrl(projectId);
+
+        if (!canEdit) {
+            if (projectId <= 0 || projectName === '') {
+                return '';
+            }
+            const label = projectHref
+                ? `<a class="finances-detail__meta-link" href="${escapeHtml(projectHref)}">${escapeHtml(projectName)}</a>`
+                : escapeHtml(projectName);
+
+            return `
+                <section class="finances-detail-card">
+                    <h3 class="finances-detail-card__title">Projet</h3>
+                    <dl class="finances-detail__meta finances-detail__meta--card">
+                        <div class="finances-detail__meta-row finances-detail__meta-row--wide"><dt>Projet</dt><dd>${label}</dd></div>
+                    </dl>
+                </section>
+            `;
+        }
+
+        const openProjectLink = projectHref
+            ? `<a class="crm-modal__btn crm-modal__btn--ghost" href="${escapeHtml(projectHref)}">Ouvrir le projet</a>`
+            : '';
+
+        return `
+            <section class="finances-detail-card finances-detail-card--project">
+                <h3 class="finances-detail-card__title">Projet</h3>
+                <p class="crm-field crm-field--picker finances-detail__project-field">
+                    <input type="hidden" data-finances-detail-project-id value="${projectId > 0 ? String(projectId) : ''}">
+                    <input
+                        type="search"
+                        class="crm-field__input"
+                        data-finances-detail-project-search
+                        value="${escapeHtml(projectName)}"
+                        placeholder="Rechercher un projet…"
+                        autocomplete="off"
+                    >
+                </p>
+                <div class="finances-detail__project-actions">
+                    ${openProjectLink}
+                    ${projectId > 0 ? '<button type="button" class="crm-modal__btn crm-modal__btn--ghost" data-finances-detail-project-clear>Retirer du projet</button>' : ''}
+                </div>
+            </section>
+        `;
+    };
+
+    const wireDetailProjectPicker = (root, doc) => {
+        if (!canEdit || !doc?.id) {
+            return;
+        }
+        const input = root.querySelector('[data-finances-detail-project-search]');
+        const hidden = root.querySelector('[data-finances-detail-project-id]');
+        const persistProject = async (projectId) => {
+            await crmRequest('harmony_finances_update_document_project', {
+                document_id: doc.id,
+                project_id: projectId,
+            });
+            await loadDashboard();
+            await showDetail(doc.id);
+        };
+        bindFinanceProjectSearch(input, hidden, {
+            onSelect: (row) => {
+                persistProject(Number(row.id) || 0).catch((err) => {
+                    setFeedback(err.message, true);
+                });
+            },
+        });
+        root.querySelector('[data-finances-detail-project-clear]')?.addEventListener('click', () => {
+            persistProject(0).catch((err) => {
+                setFeedback(err.message, true);
+            });
+        });
     };
 
     const wireDetailDrawerActions = (root, doc, data) => {
@@ -1069,6 +1238,7 @@ export default function financesBoard(board) {
                             ${quoteLink}
                         </dl>
                     </section>
+                    ${renderProjectDetailSectionHtml(doc)}
                     ${invoicePaymentBlock}
                     <details class="finances-detail-card finances-detail-card--history">
                         <summary class="finances-detail-card__summary">Historique</summary>
@@ -1092,6 +1262,7 @@ export default function financesBoard(board) {
                 }
             }
             wireDetailDrawerActions(detailModalEl, doc, data);
+            wireDetailProjectPicker(body, doc);
         } catch (err) {
             body.innerHTML = `<p>${escapeHtml(err.message)}</p>`;
         }
@@ -1468,6 +1639,7 @@ export default function financesBoard(board) {
         set('[data-finances-field-quote-id]', doc?.quote_id || '');
         set('[data-finances-field-contact]', doc?.contact_id || '');
         set('[data-finances-field-org]', doc?.organization_id || '');
+        set('[data-finances-field-project]', doc?.project_id || '');
         set('[data-finances-field-dossier]', doc?.dossier || '');
         set('[data-finances-field-notes]', doc?.notes || '');
         const contactSearch = form?.querySelector('[data-finances-contact-search]');
@@ -1477,6 +1649,10 @@ export default function financesBoard(board) {
         const orgSearch = form?.querySelector('[data-finances-org-search]');
         if (orgSearch instanceof HTMLInputElement) {
             orgSearch.value = doc?.organization_name || '';
+        }
+        const projectSearch = form?.querySelector('[data-finances-project-search]');
+        if (projectSearch instanceof HTMLInputElement) {
+            projectSearch.value = doc?.project_name || '';
         }
         const pdfInput = form?.querySelector('[data-finances-field-pdf]');
         if (pdfInput instanceof HTMLInputElement && isNew) {
@@ -1907,6 +2083,25 @@ export default function financesBoard(board) {
             label: o.name || String(o.id),
         })),
     );
+    bindFinanceProjectSearch(
+        document.querySelector('[data-finances-project-search]'),
+        document.querySelector('[data-finances-field-project]'),
+    );
+
+    const deepLinkFinanceDoc = new URLSearchParams(window.location.search).get('harmony_finance_doc');
+    if (deepLinkFinanceDoc) {
+        const docId = Number(deepLinkFinanceDoc);
+        if (docId > 0) {
+            showDetail(docId);
+            try {
+                const url = new URL(window.location.href);
+                url.searchParams.delete('harmony_finance_doc');
+                window.history.replaceState({}, '', url.toString());
+            } catch {
+                // ignore
+            }
+        }
+    }
 
     loadDashboard();
 }

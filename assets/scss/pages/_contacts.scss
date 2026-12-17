@@ -111,6 +111,153 @@ $pipeline-column-tints: (
     gap: 0.8rem;
 }
 
+.projects-page {
+    .contacts-board__toolbar--projects {
+        align-items: flex-start;
+        gap: 1.6rem;
+    }
+
+    .contacts-board__toolbar-start {
+        display: flex;
+        flex: 1 1 auto;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 1rem;
+        min-width: min(100%, 28rem);
+    }
+
+    .projects-archived-filter {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.85rem;
+        padding: 0.65rem 1.1rem 0.65rem 0.85rem;
+        border: 1px solid var(--color-border);
+        border-radius: 999px;
+        font-size: 1.35rem;
+        font-weight: 500;
+        line-height: 1.25;
+        color: var(--color-text-secondary);
+        background: var(--color-surface);
+        cursor: pointer;
+        user-select: none;
+        transition:
+            border-color 0.15s ease,
+            background-color 0.15s ease,
+            color 0.15s ease,
+            box-shadow 0.15s ease;
+
+        &:hover {
+            border-color: var(--color-border-strong);
+            color: var(--color-text-primary);
+        }
+
+        &:has(.projects-archived-filter__input:checked) {
+            border-color: var(--color-border-strong);
+            color: var(--color-text-primary);
+            background: var(--color-white);
+            box-shadow: 0 0.1rem 0.35rem rgba(0, 0, 0, 0.05);
+        }
+
+        &:has(.projects-archived-filter__input:focus-visible) {
+            outline: 2px solid var(--color-black);
+            outline-offset: 2px;
+        }
+    }
+
+    .projects-archived-filter__input {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        padding: 0;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        border: 0;
+        white-space: nowrap;
+    }
+
+    .projects-archived-filter__switch {
+        position: relative;
+        flex-shrink: 0;
+        width: 3.6rem;
+        height: 2rem;
+        border-radius: 999px;
+        background: var(--color-border);
+        transition: background-color 0.2s ease;
+
+        &::after {
+            content: '';
+            position: absolute;
+            top: 0.2rem;
+            left: 0.2rem;
+            width: 1.6rem;
+            height: 1.6rem;
+            border-radius: 50%;
+            background: var(--color-white);
+            box-shadow: 0 0.1rem 0.25rem rgba(0, 0, 0, 0.18);
+            transition: transform 0.2s ease;
+        }
+    }
+
+    .projects-archived-filter__input:checked + .projects-archived-filter__switch {
+        background: var(--color-black);
+
+        &::after {
+            transform: translateX(1.6rem);
+        }
+    }
+
+    .projects-archived-filter__text {
+        padding-right: 0.15rem;
+    }
+
+    .projects-archived-filter__badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 2.2rem;
+        height: 2.2rem;
+        padding: 0 0.65rem;
+        border-radius: 999px;
+        font-size: 1.2rem;
+        font-weight: 600;
+        line-height: 1;
+        color: var(--color-text-secondary);
+        background: var(--color-surface-muted, #f4f6f9);
+
+        &[hidden] {
+            display: none;
+        }
+    }
+
+    .projects-archived-filter__input:checked ~ .projects-archived-filter__badge {
+        color: var(--color-text-primary);
+        background: rgba(0, 0, 0, 0.06);
+    }
+
+    .contacts-board__column-header--archive,
+    .contacts-board__column--archive {
+        opacity: 0.96;
+
+        .contacts-board__column-title-input {
+            font-style: italic;
+        }
+    }
+
+    .contacts-board__column--archive {
+        border-style: dashed;
+        background: rgba(255, 255, 255, 0.42);
+    }
+}
+
+// La colonne archive a display:flex sur l’en-tête : l’attribut hidden seul ne suffit pas toujours.
+.contacts-board[data-archived-columns-visible='0'] {
+    .contacts-board__column-header--archive,
+    .contacts-board__column--archive {
+        display: none !important;
+    }
+}
+
 .contacts-board__add-column-toggle {
     display: inline-flex;
     flex-shrink: 0;

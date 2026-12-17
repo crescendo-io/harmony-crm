@@ -6,6 +6,7 @@ $can_edit = harmony_crm_current_user_can_edit_crm();
 $can_view_finances = harmony_crm_current_user_can_view('finances');
 $contacts_url = harmony_crm_get_contacts_page_url();
 $organizations_url = harmony_crm_get_organizations_page_url();
+$projects_url = function_exists('harmony_crm_get_projects_page_url') ? harmony_crm_get_projects_page_url() : '';
 ?>
 
 <div
@@ -14,6 +15,7 @@ $organizations_url = harmony_crm_get_organizations_page_url();
     data-can-edit="<?php echo $can_edit ? '1' : '0'; ?>"
     data-contacts-url="<?php echo esc_url($contacts_url); ?>"
     data-organizations-url="<?php echo esc_url($organizations_url); ?>"
+    data-projects-url="<?php echo esc_url($projects_url); ?>"
     role="region"
     aria-label="<?php esc_attr_e('Devis et factures', 'default'); ?>"
 >
@@ -274,6 +276,11 @@ $organizations_url = harmony_crm_get_organizations_page_url();
                         <span><?php esc_html_e('Organisation', 'default'); ?></span>
                         <input type="hidden" name="organization_id" data-finances-field-org value="">
                         <input type="search" class="crm-field__input" autocomplete="off" placeholder="<?php esc_attr_e('Rechercher une organisation…', 'default'); ?>" data-finances-org-search>
+                    </label>
+                    <label class="crm-field finances-form__full crm-field--picker">
+                        <span><?php esc_html_e('Projet', 'default'); ?></span>
+                        <input type="hidden" name="project_id" data-finances-field-project value="">
+                        <input type="search" class="crm-field__input" autocomplete="off" placeholder="<?php esc_attr_e('Rechercher un projet…', 'default'); ?>" data-finances-project-search>
                     </label>
                     <label class="crm-field"><span><?php esc_html_e('Dossier', 'default'); ?></span><input class="crm-field__input" name="dossier" data-finances-field-dossier></label>
                     <label class="crm-field finances-form__full"><span><?php esc_html_e('Notes internes', 'default'); ?></span><textarea class="crm-field__input" name="notes" rows="3" data-finances-field-notes></textarea></label>

@@ -10,6 +10,7 @@ const HARMONY_CRM_TEMPLATE_AGENDA = 'page-templates/template-agenda.php';
 const HARMONY_CRM_TEMPLATE_TASKS = 'page-templates/template-taches.php';
 const HARMONY_CRM_TEMPLATE_ACCESS = 'page-templates/template-droits-acces.php';
 const HARMONY_CRM_TEMPLATE_FINANCES = 'page-templates/template-tresorerie.php';
+const HARMONY_CRM_TEMPLATE_PROJECTS = 'page-templates/template-projets.php';
 
 /**
  * Page publiée qui utilise un template de page donné.

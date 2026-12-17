@@ -5,6 +5,100 @@ export default function contactsBoard(board) {
         return;
     }
 
+    const isProjectBoard = board.dataset.boardKind === 'project';
+    const crmPageRoot = board.closest('.contacts-page, .projects-page') || document.body;
+    const entityIdParam = isProjectBoard ? 'project_id' : 'contact_id';
+    const pipelineApi = isProjectBoard
+        ? {
+            updateStage: 'harmony_update_project_stage',
+            getBoard: 'harmony_get_projects_board',
+            columnChunk: 'harmony_get_projects_column_chunk',
+            getDetail: 'harmony_get_project',
+            create: 'harmony_create_project',
+            update: 'harmony_update_project',
+            delete: 'harmony_delete_project',
+            renameStage: 'harmony_rename_project_pipeline_stage',
+            addStage: 'harmony_add_project_pipeline_stage',
+            deleteStage: 'harmony_delete_project_pipeline_stage',
+            archive: 'harmony_archive_project',
+        }
+        : {
+            updateStage: 'harmony_update_contact_stage',
+            getBoard: 'harmony_get_contacts_board',
+            columnChunk: 'harmony_get_contacts_column_chunk',
+            getDetail: 'harmony_get_contact',
+            create: 'harmony_create_contact',
+            update: 'harmony_update_contact',
+            delete: 'harmony_delete_contact',
+            renameStage: 'harmony_rename_pipeline_stage',
+            addStage: 'harmony_add_pipeline_stage',
+            deleteStage: 'harmony_delete_pipeline_stage',
+        };
+    const pickBoardEntity = (data) => (isProjectBoard ? data?.project : data?.contact);
+    const pickBoardEntityList = (data) => {
+        const list = isProjectBoard ? data?.projects : data?.contacts;
+        return Array.isArray(list) ? list : [];
+    };
+
+    const projectArchiveStage = board.dataset.projectArchiveStage || 'archive';
+    let showArchivedProjects = false;
+    const isProjectArchiveStage = (slug) => isProjectBoard && String(slug || '') === projectArchiveStage;
+
+    let mountProjectArchiveColumnRef = () => {};
+    let unmountProjectArchiveColumnRef = () => {};
+
+    const projectArchiveColumnIsMounted = () => Boolean(
+        board.querySelector(`.contacts-board__column-header[data-stage="${CSS.escape(projectArchiveStage)}"]`),
+    );
+
+    const setArchiveColumnsVisible = (visible) => {
+        if (!isProjectBoard) {
+            return;
+        }
+        showArchivedProjects = Boolean(visible);
+        board.dataset.archivedColumnsVisible = showArchivedProjects ? '1' : '0';
+        if (showArchivedCheckbox instanceof HTMLInputElement) {
+            showArchivedCheckbox.checked = showArchivedProjects;
+        }
+        if (showArchivedProjects) {
+            mountProjectArchiveColumnRef();
+        } else {
+            unmountProjectArchiveColumnRef();
+        }
+    };
+
+    const updateArchivedProjectsCountBadge = (count) => {
+        if (!isProjectBoard) {
+            return;
+        }
+        const badge = crmPageRoot.querySelector('[data-projects-archived-count]');
+        if (!(badge instanceof HTMLElement)) {
+            return;
+        }
+        const safe = Math.max(0, Number(count) || 0);
+        if (safe > 0) {
+            badge.textContent = String(safe);
+            badge.hidden = false;
+        } else {
+            badge.textContent = '';
+            badge.hidden = true;
+        }
+    };
+
+    const reconcileProjectCardAfterArchiveChange = (entity, { removedFromBoard = false } = {}) => {
+        if (!isProjectBoard || !entity) {
+            return;
+        }
+        const archived = isProjectArchiveStage(entity.stage);
+        if (archived && !showArchivedProjects) {
+            removeContactFromBoard(entity.id);
+            return;
+        }
+        if (!removedFromBoard) {
+            applyContactToBoard(entity);
+        }
+    };
+
     let draggedCard = null;
     let sourceList = null;
     let pointerOnCard = false;
@@ -254,7 +348,7 @@ export default function contactsBoard(board) {
         window.addEventListener('resize', hide);
     };
 
-    initFloatingTooltips(board.closest('.contacts-page') || document.body);
+    initFloatingTooltips(crmPageRoot);
 
     const getColumnLazyTotal = (list) => {
         if (!(list instanceof HTMLElement)) {
@@ -595,13 +689,13 @@ export default function contactsBoard(board) {
         setColumnLazyLoading(list, true);
 
         try {
-            const data = await crmRequest('harmony_get_contacts_column_chunk', {
+            const data = await crmRequest(pipelineApi.columnChunk, {
                 stage,
                 offset: String(offset),
                 limit: String(boardColumnPageSize()),
             });
 
-            const chunk = Array.isArray(data.contacts) ? data.contacts : [];
+            const chunk = pickBoardEntityList(data);
             appendContactsToList(list, chunk);
 
             const nextOffset = typeof data.next_offset === 'number'
@@ -634,13 +728,13 @@ export default function contactsBoard(board) {
         list.querySelector('.contacts-board__empty')?.remove();
 
         try {
-            const data = await crmRequest('harmony_get_contacts_column_chunk', {
+            const data = await crmRequest(pipelineApi.columnChunk, {
                 stage,
                 offset: '0',
                 limit: String(boardColumnPageSize()),
             });
 
-            const chunk = Array.isArray(data.contacts) ? data.contacts : [];
+            const chunk = pickBoardEntityList(data);
             appendContactsToList(list, chunk);
             list.dataset.lazyOffset = String(chunk.length);
             if (typeof data.stage_total === 'number') {
@@ -714,8 +808,8 @@ export default function contactsBoard(board) {
             return;
         }
 
-        await crmRequest('harmony_update_contact_stage', {
-            contact_id: id,
+        await crmRequest(pipelineApi.updateStage, {
+            [entityIdParam]: id,
             stage,
         });
     };
@@ -824,6 +918,16 @@ export default function contactsBoard(board) {
 
             try {
                 await persistStage(contactId, stage);
+                if (isProjectArchiveStage(stage) && !showArchivedProjects) {
+                    removeContactFromBoard(contactId);
+                    const match = crmPageRoot.querySelector('[data-projects-archived-count]');
+                    if (match instanceof HTMLElement) {
+                        const prev = parseInt(match.textContent.trim(), 10);
+                        updateArchivedProjectsCountBadge((Number.isFinite(prev) ? prev : 0) + 1);
+                    }
+                } else if (isProjectBoard && isProjectArchiveStage(stage) && showArchivedProjects) {
+                    updateColumnBadge(list);
+                }
             } catch (error) {
                 previousParent.appendChild(draggedCard);
                 draggedCard.dataset.stage = previousParent.dataset.stage || '';
@@ -858,7 +962,7 @@ export default function contactsBoard(board) {
 
             input.disabled = true;
             try {
-                const data = await crmRequest('harmony_rename_pipeline_stage', {
+                const data = await crmRequest(pipelineApi.renameStage, {
                     stage: input.dataset.stage || '',
                     label,
                 });
@@ -919,6 +1023,9 @@ export default function contactsBoard(board) {
     const contactFeedback = contactDetailModal?.querySelector('[data-contact-detail-feedback]');
     const contactSaveBtn = contactDetailModal?.querySelector('[data-contact-detail-save]');
     const contactDeleteBtn = contactDetailModal?.querySelector('[data-contact-delete]');
+    const projectArchiveBtn = contactDetailModal?.querySelector('[data-project-archive]');
+    const projectUnarchiveBtn = contactDetailModal?.querySelector('[data-project-unarchive]');
+    const showArchivedCheckbox = crmPageRoot.querySelector('[data-projects-show-archived]');
     const contactHiddenId = contactDetailModal?.querySelector('[data-contact-detail-id]');
     const contactDeleteModal = document.querySelector('[data-contact-delete-modal]');
     const contactTabsRoot = contactDetailModal?.querySelector('[data-contact-tabs]');
@@ -926,7 +1033,12 @@ export default function contactsBoard(board) {
     const contactFinancesStatus = contactDetailModal?.querySelector('[data-contact-finances-status]');
     const contactFinancesLists = contactDetailModal?.querySelector('[data-contact-finances-lists]');
     const contactFinancesEmpty = contactDetailModal?.querySelector('[data-contact-finances-empty]');
+    const projectFinanceAttach = contactDetailModal?.querySelector('[data-project-finance-attach]');
+    const projectFinanceLinkSearch = contactDetailModal?.querySelector('[data-project-finance-link-search]');
+    const projectFinanceLinkEmpty = contactDetailModal?.querySelector('[data-project-finance-link-empty]');
     const canViewFinances = Boolean(ParamsData?.can_view_finances);
+    const canEditCrm = ParamsData?.access_mode !== 'read_only';
+    let projectFinanceLinkTimer = null;
     const mailExchangesEmpty = contactDetailModal?.querySelector('[data-contact-mail-exchanges-empty]');
     const mailExchangesStatus = contactDetailModal?.querySelector('[data-contact-mail-exchanges-status]');
     const contactHeroName = contactDetailModal?.querySelector('[data-contact-hero-name]');
@@ -970,6 +1082,12 @@ export default function contactsBoard(board) {
     let mailExchangesLoadedForId = '';
     let contactFinancesLoadToken = 0;
     let contactFinancesLoadedForId = '';
+    let cachedFinanceOverviewTotals = {
+        quotesCount: 0,
+        quotesHtLabel: '',
+        invoicesCount: 0,
+        invoicesTtcLabel: '',
+    };
 
     const customFieldDeleteModal = document.querySelector('[data-contact-custom-field-delete-modal]');
     const customFieldsManageModal = document.querySelector('[data-contact-custom-fields-manage-modal]');
@@ -1226,6 +1344,14 @@ export default function contactsBoard(board) {
         }
         contactStageSelect.replaceChildren();
         Object.entries(stages || {}).forEach(([slug, label]) => {
+            if (
+                isProjectBoard
+                && !showArchivedProjects
+                && isProjectArchiveStage(slug)
+                && slug !== currentStage
+            ) {
+                return;
+            }
             const option = document.createElement('option');
             option.value = slug;
             option.textContent = label;
@@ -1293,8 +1419,97 @@ export default function contactsBoard(board) {
         link.href = href;
     };
 
+    const formatEurosFromCents = (cents) => {
+        const value = Math.max(0, Number(cents) || 0) / 100;
+        return new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' }).format(value);
+    };
+
+    const sumFinanceOverviewTotals = (quotes, invoices) => {
+        const quoteList = Array.isArray(quotes) ? quotes : [];
+        const invoiceList = Array.isArray(invoices) ? invoices : [];
+        let quotesHtCents = 0;
+        quoteList.forEach((doc) => {
+            quotesHtCents += Math.max(0, Number(doc?.amount_ht_cents) || 0);
+        });
+        let invoicesTtcCents = 0;
+        invoiceList.forEach((doc) => {
+            invoicesTtcCents += Math.max(0, Number(doc?.amount_ttc_cents) || 0);
+        });
+        return {
+            quotesCount: quoteList.length,
+            quotesHtLabel: quoteList.length > 0 ? formatEurosFromCents(quotesHtCents) : '',
+            invoicesCount: invoiceList.length,
+            invoicesTtcLabel: invoiceList.length > 0 ? formatEurosFromCents(invoicesTtcCents) : '',
+        };
+    };
+
+    const setFinanceOverviewTotalsFromContact = (contact) => {
+        cachedFinanceOverviewTotals = {
+            quotesCount: Math.max(0, Number(contact?.quotes_count) || 0),
+            quotesHtLabel: String(contact?.quotes_total_ht_label || '').trim(),
+            invoicesCount: Math.max(0, Number(contact?.invoices_count) || 0),
+            invoicesTtcLabel: String(contact?.invoices_total_ttc_label || '').trim(),
+        };
+    };
+
+    const syncProjectOverviewBudget = () => {
+        if (!isProjectBoard || !canViewFinances || !(contactDetailModal instanceof HTMLElement)) {
+            return;
+        }
+        const overviewBudget = contactDetailModal.querySelector('[data-contact-overview-budget]');
+        const overviewBudgetMeta = contactDetailModal.querySelector('[data-contact-overview-budget-meta]');
+        const dealInput = contactForm?.querySelector('[name="deal_value"]');
+        const dealDisplay = displayOrDash(
+            dealInput instanceof HTMLInputElement ? dealInput.value : '',
+        );
+        const { quotesCount, quotesHtLabel } = cachedFinanceOverviewTotals;
+
+        if (overviewBudget instanceof HTMLElement) {
+            if (quotesCount > 0 && quotesHtLabel) {
+                overviewBudget.textContent = quotesHtLabel;
+            } else {
+                overviewBudget.textContent = dealDisplay;
+            }
+        }
+        if (overviewBudgetMeta instanceof HTMLElement) {
+            if (quotesCount > 0) {
+                overviewBudgetMeta.textContent = quotesCount === 1
+                    ? 'Total HT des devis rattachés · 1 devis'
+                    : `Total HT des devis rattachés · ${quotesCount} devis`;
+            } else {
+                overviewBudgetMeta.textContent = 'Comme dans l’onglet Détails';
+            }
+        }
+    };
+
+    const applyFinanceOverviewToDom = () => {
+        if (!canViewFinances || !(contactDetailModal instanceof HTMLElement)) {
+            return;
+        }
+        const overviewInvoicesTotal = contactDetailModal.querySelector('[data-contact-overview-invoices-total]');
+        const { invoicesCount, invoicesTtcLabel } = cachedFinanceOverviewTotals;
+
+        if (overviewInvoicesTotal instanceof HTMLElement) {
+            if (invoicesCount > 0 && invoicesTtcLabel) {
+                overviewInvoicesTotal.textContent = invoicesCount === 1
+                    ? `${invoicesTtcLabel} · 1 facture`
+                    : `${invoicesTtcLabel} · ${invoicesCount} factures`;
+            } else {
+                overviewInvoicesTotal.textContent = '—';
+            }
+        }
+        syncProjectOverviewBudget();
+    };
+
     const resetContactFinancesPanel = () => {
         contactFinancesLoadedForId = '';
+        cachedFinanceOverviewTotals = {
+            quotesCount: 0,
+            quotesHtLabel: '',
+            invoicesCount: 0,
+            invoicesTtcLabel: '',
+        };
+        applyFinanceOverviewToDom();
         if (contactFinancesLists instanceof HTMLElement) {
             contactFinancesLists.hidden = true;
             contactFinancesLists.innerHTML = '';
@@ -1306,20 +1521,103 @@ export default function contactsBoard(board) {
             contactFinancesStatus.hidden = true;
             contactFinancesStatus.textContent = '';
         }
+        if (projectFinanceLinkSearch instanceof HTMLInputElement) {
+            projectFinanceLinkSearch.value = '';
+        }
+        closeProjectFinancePickerList(projectFinanceLinkSearch);
+        if (projectFinanceLinkEmpty instanceof HTMLElement) {
+            projectFinanceLinkEmpty.hidden = true;
+        }
     };
 
-    const renderContactFinancesLists = (quotes, invoices) => {
+    const projectFinanceDocMetaParts = (doc, kind) => {
+        const parts = [];
+        const dateKey = kind === 'quote' ? 'sent_date' : 'issue_date';
+        const dateLabel = financeDocDateLabel(doc, dateKey);
+        if (dateLabel && dateLabel !== '—') {
+            parts.push(dateLabel);
+        }
+        const amount = kind === 'quote' ? (doc.amount_ht_label || '') : (doc.amount_ttc_label || '');
+        if (amount) {
+            parts.push(amount);
+        }
+        if (kind === 'invoice' && doc.balance_label) {
+            parts.push(`Solde ${doc.balance_label}`);
+        }
+
+        return parts;
+    };
+
+    const buildFinanceDocumentDetailUrl = (documentId) => {
+        const financesUrl = String(ParamsData?.finances_page_url || '').replace(/\/$/, '');
+        const id = Number(documentId);
+        if (!financesUrl || id <= 0) {
+            return '';
+        }
+        try {
+            const url = new URL(financesUrl, window.location.origin);
+            url.searchParams.set('harmony_finance_doc', String(id));
+
+            return url.toString();
+        } catch {
+            return '';
+        }
+    };
+
+    const renderFinanceEmbedDocRow = (doc, kind, { showDetach = false } = {}) => {
+        const kindLabel = kind === 'quote' ? 'Devis' : 'Facture';
+        const kindModifier = kind === 'quote' ? 'quote' : 'invoice';
+        const metaParts = projectFinanceDocMetaParts(doc, kind);
+        const title = String(doc.title || '').trim();
+        const metaHtml = metaParts.length
+            ? `<p class="finances-embed__doc-meta">${metaParts.map((part) => escapeHtml(part)).join('<span class="finances-embed__doc-sep" aria-hidden="true">·</span>')}</p>`
+            : '';
+        const titleHtml = title !== ''
+            ? `<p class="finances-embed__doc-title">${escapeHtml(title)}</p>`
+            : '';
+        const detachHtml = showDetach
+            ? `<button type="button" class="finances-embed__doc-detach crm-modal__btn crm-modal__btn--ghost" data-project-finance-unlink>
+                Détacher
+            </button>`
+            : '';
+        const detailUrl = buildFinanceDocumentDetailUrl(doc.id);
+        const reference = escapeHtml(doc.reference || '—');
+        const refHtml = detailUrl
+            ? `<a class="finances-embed__doc-ref finances-embed__doc-link" href="${escapeHtml(detailUrl)}">${reference}</a>`
+            : `<span class="finances-embed__doc-ref">${reference}</span>`;
+
+        return `<li class="finances-embed__doc${showDetach ? '' : ' finances-embed__doc--readonly'}" data-finance-doc-id="${escapeHtml(String(doc.id))}">
+            <div class="finances-embed__doc-body">
+                <div class="finances-embed__doc-head">
+                    <span class="finances-embed__doc-kind finances-embed__doc-kind--${kindModifier}">${kindLabel}</span>
+                    ${refHtml}
+                </div>
+                ${titleHtml}
+                ${metaHtml}
+            </div>
+            ${detachHtml}
+        </li>`;
+    };
+
+    const renderFinancesEmbedLists = (quotes, invoices, { showDetach = false } = {}) => {
         if (!(contactFinancesLists instanceof HTMLElement)) {
             return;
         }
-        const section = (title, rows, formatter) => {
+        const section = (title, rows, kind) => {
             if (!rows.length) {
                 return '';
             }
-            return `<section class="finances-embed__section"><h4 class="finances-embed__section-title">${title}</h4><ul class="finances-embed__list">${rows.map(formatter).join('')}</ul></section>`;
+            const count = rows.length;
+            return `<section class="finances-embed__block">
+                <h4 class="finances-embed__block-title">
+                    <span>${title}</span>
+                    <span class="finances-embed__block-count">${count}</span>
+                </h4>
+                <ul class="finances-embed__docs">${rows.map((doc) => renderFinanceEmbedDocRow(doc, kind, { showDetach })).join('')}</ul>
+            </section>`;
         };
-        const qHtml = section('Devis', quotes || [], (d) => `<li><strong>${escapeHtml(d.reference)}</strong> · ${escapeHtml(financeDocDateLabel(d, 'sent_date'))} · ${escapeHtml(d.amount_ht_label || '')}</li>`);
-        const iHtml = section('Factures', invoices || [], (d) => `<li><strong>${escapeHtml(d.reference)}</strong> · ${escapeHtml(financeDocDateLabel(d, 'issue_date'))} · ${escapeHtml(d.amount_ttc_label || '')} · ${escapeHtml(d.balance_label || '')}</li>`);
+        const qHtml = section('Devis', quotes || [], 'quote');
+        const iHtml = section('Factures', invoices || [], 'invoice');
         contactFinancesLists.innerHTML = qHtml + iHtml;
         const hasDocs = contactFinancesLists.innerHTML !== '';
         contactFinancesLists.hidden = !hasDocs;
@@ -1328,17 +1626,31 @@ export default function contactsBoard(board) {
         }
     };
 
-    const loadContactFinances = async (contactId) => {
+    const renderContactFinancesLists = (quotes, invoices) => {
+        renderFinancesEmbedLists(quotes, invoices, { showDetach: false });
+    };
+
+    const renderProjectFinancesLists = (quotes, invoices) => {
+        renderFinancesEmbedLists(quotes, invoices, { showDetach: true });
+    };
+
+    const loadContactFinances = async (entityId) => {
         if (!canViewFinances) {
             return;
         }
-        const id = String(contactId || '').trim();
+        const id = String(entityId || '').trim();
         if (id === '' || id.startsWith('demo-')) {
             resetContactFinancesPanel();
             if (contactFinancesEmpty instanceof HTMLElement) {
                 contactFinancesEmpty.hidden = false;
             }
+            if (projectFinanceAttach instanceof HTMLElement) {
+                projectFinanceAttach.hidden = true;
+            }
             return;
+        }
+        if (projectFinanceAttach instanceof HTMLElement) {
+            projectFinanceAttach.hidden = !canEditCrm;
         }
         if (id === contactFinancesLoadedForId && contactFinancesLists instanceof HTMLElement && contactFinancesLists.innerHTML !== '') {
             return;
@@ -1349,7 +1661,9 @@ export default function contactsBoard(board) {
             contactFinancesStatus.textContent = 'Chargement…';
         }
         try {
-            const data = await crmRequest('harmony_finances_list_for_contact', { contact_id: id });
+            const ajaxAction = isProjectBoard ? 'harmony_finances_list_for_project' : 'harmony_finances_list_for_contact';
+            const ajaxPayload = isProjectBoard ? { project_id: id } : { contact_id: id };
+            const data = await crmRequest(ajaxAction, ajaxPayload);
             if (token !== contactFinancesLoadToken) {
                 return;
             }
@@ -1357,7 +1671,15 @@ export default function contactsBoard(board) {
             if (contactFinancesStatus instanceof HTMLElement) {
                 contactFinancesStatus.hidden = true;
             }
-            renderContactFinancesLists(data.quotes || [], data.invoices || []);
+            const quotes = Array.isArray(data.quotes) ? data.quotes : [];
+            const invoices = Array.isArray(data.invoices) ? data.invoices : [];
+            if (isProjectBoard) {
+                renderProjectFinancesLists(quotes, invoices);
+            } else {
+                renderContactFinancesLists(quotes, invoices);
+            }
+            cachedFinanceOverviewTotals = sumFinanceOverviewTotals(quotes, invoices);
+            applyFinanceOverviewToDom();
         } catch {
             if (token !== contactFinancesLoadToken) {
                 return;
@@ -1366,6 +1688,256 @@ export default function contactsBoard(board) {
                 contactFinancesStatus.textContent = 'Impossible de charger les documents.';
             }
         }
+    };
+
+    const closeProjectPickerList = (input) => {
+        const wrap = input?.parentElement;
+        wrap?.querySelector('.finances-picker__list[data-project-picker]')?.remove();
+    };
+
+    const getProjectOrganizationFilterId = () => {
+        const orgHidden = contactForm?.querySelector('[data-project-field-organization-id]');
+        return orgHidden instanceof HTMLInputElement ? orgHidden.value.trim() : '';
+    };
+
+    const setProjectOrganizationFields = (organizationId, organizationLabel, { onlyIfEmpty = false } = {}) => {
+        if (!(contactForm instanceof HTMLFormElement)) {
+            return;
+        }
+        const orgHidden = contactForm.querySelector('[data-project-field-organization-id]');
+        const orgSearch = contactForm.querySelector('[data-project-field-organization-search]');
+        const orgId = Number(organizationId) || 0;
+        const label = String(organizationLabel || '').trim();
+        const orgSearchHasValue = orgSearch instanceof HTMLInputElement && orgSearch.value.trim() !== '';
+        const orgHiddenHasValue = orgHidden instanceof HTMLInputElement && orgHidden.value.trim() !== '';
+        if (onlyIfEmpty && (orgSearchHasValue || orgHiddenHasValue)) {
+            return;
+        }
+        if (orgHidden instanceof HTMLInputElement) {
+            orgHidden.value = orgId > 0 ? String(orgId) : '';
+        }
+        if (orgSearch instanceof HTMLInputElement) {
+            orgSearch.value = label;
+        }
+    };
+
+    const bindProjectOrganizationPicker = (input, hidden) => {
+        if (!(input instanceof HTMLInputElement) || !(hidden instanceof HTMLInputElement)) {
+            return;
+        }
+        let timer = null;
+        input.addEventListener('input', () => {
+            hidden.value = '';
+            clearTimeout(timer);
+            timer = setTimeout(async () => {
+                const q = input.value.trim();
+                closeProjectPickerList(input);
+                if (q.length < 1) {
+                    refreshContactPresentation();
+                    return;
+                }
+                try {
+                    const data = await crmRequest('harmony_search_project_picker_clients', {
+                        q,
+                        limit: 8,
+                        kind: 'organization',
+                    });
+                    const rows = (data.organizations || []).map((row) => ({
+                        id: row.id,
+                        label: row.label || '',
+                    }));
+                    if (!rows.length) {
+                        return;
+                    }
+                    const list = document.createElement('ul');
+                    list.className = 'finances-picker__list';
+                    list.dataset.projectPicker = '1';
+                    rows.forEach((row) => {
+                        const li = document.createElement('li');
+                        li.className = 'finances-picker__item';
+                        li.textContent = row.label;
+                        li.addEventListener('mousedown', (e) => {
+                            e.preventDefault();
+                            hidden.value = String(row.id);
+                            input.value = row.label;
+                            closeProjectPickerList(input);
+                            refreshContactPresentation();
+                        });
+                        list.appendChild(li);
+                    });
+                    input.parentElement?.appendChild(list);
+                } catch {
+                    closeProjectPickerList(input);
+                }
+            }, 250);
+        });
+        input.addEventListener('blur', () => setTimeout(() => closeProjectPickerList(input), 150));
+    };
+
+    const bindProjectContactPicker = (input, hidden) => {
+        if (!(input instanceof HTMLInputElement) || !(hidden instanceof HTMLInputElement)) {
+            return;
+        }
+        let timer = null;
+        input.addEventListener('input', () => {
+            hidden.value = '';
+            clearTimeout(timer);
+            timer = setTimeout(async () => {
+                const q = input.value.trim();
+                closeProjectPickerList(input);
+                if (q.length < 1) {
+                    refreshContactPresentation();
+                    return;
+                }
+                try {
+                    const filterOrg = getProjectOrganizationFilterId();
+                    const data = await crmRequest('harmony_search_project_picker_clients', {
+                        q,
+                        limit: 8,
+                        kind: 'contact',
+                        filter_organization_id: filterOrg,
+                    });
+                    const rows = (data.contacts || []).map((row) => ({
+                        id: row.id,
+                        label: row.label || row.name || '',
+                        searchLabel: row.search_label || row.label || '',
+                        organization_id: row.organization_id,
+                        organization_label: row.organization_label || '',
+                    }));
+                    if (!rows.length) {
+                        return;
+                    }
+                    const list = document.createElement('ul');
+                    list.className = 'finances-picker__list';
+                    list.dataset.projectPicker = '1';
+                    rows.forEach((row) => {
+                        const li = document.createElement('li');
+                        li.className = 'finances-picker__item';
+                        li.textContent = row.searchLabel;
+                        li.addEventListener('mousedown', (e) => {
+                            e.preventDefault();
+                            hidden.value = String(row.id);
+                            input.value = row.label;
+                            setProjectOrganizationFields(
+                                row.organization_id,
+                                row.organization_label,
+                                { onlyIfEmpty: true },
+                            );
+                            closeProjectPickerList(input);
+                            refreshContactPresentation();
+                        });
+                        list.appendChild(li);
+                    });
+                    input.parentElement?.appendChild(list);
+                } catch {
+                    closeProjectPickerList(input);
+                }
+            }, 250);
+        });
+        input.addEventListener('blur', () => setTimeout(() => closeProjectPickerList(input), 150));
+    };
+
+    const closeProjectFinancePickerList = (input) => {
+        const wrap = input?.parentElement;
+        wrap?.querySelector('.finances-picker__list[data-project-finance-picker]')?.remove();
+    };
+
+    const renderProjectFinancePickerList = (input, docs) => {
+        if (!(input instanceof HTMLInputElement)) {
+            return;
+        }
+        closeProjectFinancePickerList(input);
+        if (projectFinanceLinkEmpty instanceof HTMLElement) {
+            projectFinanceLinkEmpty.hidden = docs.length > 0;
+        }
+        if (!docs.length) {
+            return;
+        }
+        const projectId = contactHiddenId instanceof HTMLInputElement ? contactHiddenId.value.trim() : '';
+        if (projectId === '') {
+            return;
+        }
+        const list = document.createElement('ul');
+        list.className = 'finances-picker__list';
+        list.dataset.projectFinancePicker = '1';
+        docs.forEach((doc) => {
+            const li = document.createElement('li');
+            li.className = 'finances-picker__item finances-embed__picker-item';
+            const kind = doc.type === 'invoice' ? 'Facture' : 'Devis';
+            const amount = doc.type === 'invoice' ? (doc.amount_ttc_label || '') : (doc.amount_ht_label || '');
+            const parts = [kind, doc.reference || '', amount].filter(Boolean);
+            li.textContent = parts.join(' · ');
+            li.addEventListener('mousedown', async (e) => {
+                e.preventDefault();
+                try {
+                    await crmRequest('harmony_finances_link_document_to_project', {
+                        project_id: projectId,
+                        document_id: doc.id,
+                    });
+                    contactFinancesLoadedForId = '';
+                    input.value = '';
+                    closeProjectFinancePickerList(input);
+                    if (projectFinanceLinkEmpty instanceof HTMLElement) {
+                        projectFinanceLinkEmpty.hidden = true;
+                    }
+                    await loadContactFinances(projectId);
+                } catch (error) {
+                    if (contactFinancesStatus instanceof HTMLElement) {
+                        contactFinancesStatus.hidden = false;
+                        contactFinancesStatus.textContent = error instanceof Error
+                            ? error.message
+                            : 'Impossible de rattacher ce document.';
+                    }
+                }
+            });
+            list.appendChild(li);
+        });
+        input.parentElement?.appendChild(list);
+    };
+
+    const searchProjectFinanceLinkables = async (query) => {
+        const projectId = contactHiddenId instanceof HTMLInputElement ? contactHiddenId.value.trim() : '';
+        if (projectId === '' || !(projectFinanceLinkSearch instanceof HTMLInputElement)) {
+            return;
+        }
+        if (contactFinancesStatus instanceof HTMLElement) {
+            contactFinancesStatus.hidden = true;
+            contactFinancesStatus.textContent = '';
+        }
+        try {
+            const data = await crmRequest('harmony_finances_search_linkable_for_project', {
+                project_id: projectId,
+                q: query,
+                limit: 12,
+            });
+            const docs = Array.isArray(data.documents) ? data.documents : [];
+            renderProjectFinancePickerList(projectFinanceLinkSearch, docs);
+        } catch (error) {
+            closeProjectFinancePickerList(projectFinanceLinkSearch);
+            if (contactFinancesStatus instanceof HTMLElement) {
+                contactFinancesStatus.hidden = false;
+                contactFinancesStatus.textContent = error instanceof Error
+                    ? error.message
+                    : 'Recherche impossible.';
+            }
+        }
+    };
+
+    const bindProjectFinanceLinkPicker = (input) => {
+        if (!(input instanceof HTMLInputElement)) {
+            return;
+        }
+        input.addEventListener('focus', () => {
+            const q = input.value.trim();
+            searchProjectFinanceLinkables(q);
+        });
+        input.addEventListener('input', () => {
+            clearTimeout(projectFinanceLinkTimer);
+            projectFinanceLinkTimer = setTimeout(() => {
+                searchProjectFinanceLinkables(input.value.trim());
+            }, 220);
+        });
+        input.addEventListener('blur', () => setTimeout(() => closeProjectFinancePickerList(input), 180));
     };
 
     const resetMailExchangesPanel = () => {
@@ -1506,8 +2078,23 @@ export default function contactsBoard(board) {
 
     const syncContactSaveLabel = (isNew) => {
         if (contactSaveBtn instanceof HTMLButtonElement) {
-            contactSaveBtn.textContent = isNew ? 'Créer le contact' : 'Enregistrer';
+            contactSaveBtn.textContent = isNew
+                ? (isProjectBoard ? 'Créer le projet' : 'Créer le contact')
+                : 'Enregistrer';
         }
+    };
+
+    const projectClientDisplayFromForm = () => {
+        if (!(contactForm instanceof HTMLFormElement)) {
+            return '';
+        }
+        const orgSearch = contactForm.querySelector('[data-project-field-organization-search]');
+        const orgLabel = orgSearch instanceof HTMLInputElement ? orgSearch.value.trim() : '';
+        if (orgLabel !== '') {
+            return orgLabel;
+        }
+        const contactSearch = contactForm.querySelector('[data-project-field-contact-search]');
+        return contactSearch instanceof HTMLInputElement ? contactSearch.value.trim() : '';
     };
 
     const activateContactTab = (tabId) => {
@@ -1533,8 +2120,22 @@ export default function contactsBoard(board) {
         if (safeId === 'exchanges' && contactHiddenId instanceof HTMLInputElement) {
             loadContactMailExchanges(contactHiddenId.value);
         }
+        if ((safeId === 'overview' || safeId === 'finances') && contactHiddenId instanceof HTMLInputElement && canViewFinances) {
+            const financesProjectId = contactHiddenId.value.trim();
+            if (financesProjectId !== '' && !financesProjectId.startsWith('demo-')) {
+                loadContactFinances(financesProjectId);
+            }
+        }
         if (safeId === 'finances' && contactHiddenId instanceof HTMLInputElement) {
-            loadContactFinances(contactHiddenId.value);
+            const financesProjectId = contactHiddenId.value.trim();
+            if (
+                isProjectBoard
+                && canEditCrm
+                && financesProjectId !== ''
+                && projectFinanceAttach instanceof HTMLElement
+            ) {
+                projectFinanceAttach.hidden = false;
+            }
         }
     };
 
@@ -1762,10 +2363,12 @@ export default function contactsBoard(board) {
 
         const name = nameInput instanceof HTMLInputElement ? nameInput.value.trim() : '';
         const job = jobInput instanceof HTMLInputElement ? jobInput.value.trim() : '';
-        const company = companyInput instanceof HTMLInputElement ? companyInput.value.trim() : '';
+        const company = isProjectBoard
+            ? projectClientDisplayFromForm()
+            : (companyInput instanceof HTMLInputElement ? companyInput.value.trim() : '');
 
         if (contactHeroName) {
-            contactHeroName.textContent = name || 'Contact';
+            contactHeroName.textContent = name || (isProjectBoard ? 'Projet' : 'Contact');
         }
         if (contactHeroAvatar) {
             contactHeroAvatar.textContent = contactInitialsFromName(name);
@@ -1845,10 +2448,21 @@ export default function contactsBoard(board) {
                 overviewTasksCount.hidden = true;
             }
         }
+        const overviewBudget = contactDetailModal?.querySelector('[data-contact-overview-budget]');
+        const dealDisplay = displayOrDash(
+            dealInput instanceof HTMLInputElement ? dealInput.value : '',
+        );
         if (overviewDeal) {
-            overviewDeal.textContent = displayOrDash(
-                dealInput instanceof HTMLInputElement ? dealInput.value : '',
-            );
+            if (!isProjectBoard || !canViewFinances) {
+                overviewDeal.textContent = dealDisplay;
+            }
+        }
+        if (overviewBudget instanceof HTMLElement) {
+            if (isProjectBoard && canViewFinances) {
+                syncProjectOverviewBudget();
+            } else {
+                overviewBudget.textContent = dealDisplay;
+            }
         }
         if (overviewSource) {
             const sourceLabel = sourceSelect instanceof HTMLSelectElement
@@ -1867,6 +2481,26 @@ export default function contactsBoard(board) {
         if (overviewNotes) {
             overviewNotes.textContent = truncateNotesPreview(
                 notesInput instanceof HTMLTextAreaElement ? notesInput.value : '',
+            );
+        }
+        const overviewCompany = contactDetailModal?.querySelector('[data-contact-overview-company]');
+        const overviewClientName = contactDetailModal?.querySelector('[data-contact-overview-client-name]');
+        if (overviewCompany instanceof HTMLElement) {
+            if (isProjectBoard) {
+                const orgSearch = contactForm.querySelector('[data-project-field-organization-search]');
+                overviewCompany.textContent = displayOrDash(
+                    orgSearch instanceof HTMLInputElement ? orgSearch.value.trim() : '',
+                );
+            } else {
+                overviewCompany.textContent = displayOrDash(
+                    companyInput instanceof HTMLInputElement ? companyInput.value.trim() : '',
+                );
+            }
+        }
+        if (overviewClientName instanceof HTMLElement && isProjectBoard) {
+            const contactSearch = contactForm.querySelector('[data-project-field-contact-search]');
+            overviewClientName.textContent = displayOrDash(
+                contactSearch instanceof HTMLInputElement ? contactSearch.value.trim() : '',
             );
         }
 
@@ -1916,6 +2550,9 @@ export default function contactsBoard(board) {
         }
 
         populateStageSelect(contact.stages, contact.stage);
+        if (isProjectBoard) {
+            lastProjectStagesForSelect = contact.stages || {};
+        }
 
         const nameInput = contactForm.querySelector('#contact-detail-name');
         const companyInput = contactForm.querySelector('#contact-detail-company');
@@ -1929,8 +2566,31 @@ export default function contactsBoard(board) {
         if (nameInput instanceof HTMLInputElement) {
             nameInput.value = contact.name || '';
         }
-        if (companyInput instanceof HTMLInputElement) {
+        if (companyInput instanceof HTMLInputElement && !isProjectBoard) {
             companyInput.value = contact.company || '';
+        }
+        if (isProjectBoard) {
+            const orgSearch = contactForm.querySelector('[data-project-field-organization-search]');
+            const orgId = contactForm.querySelector('[data-project-field-organization-id]');
+            const contactSearch = contactForm.querySelector('[data-project-field-contact-search]');
+            const contactId = contactForm.querySelector('[data-project-field-contact-id]');
+            if (orgId instanceof HTMLInputElement) {
+                orgId.value = contact.organization_id ? String(contact.organization_id) : '';
+            }
+            if (orgSearch instanceof HTMLInputElement) {
+                orgSearch.value = (contact.organization_label || '').trim();
+            }
+            if (contactId instanceof HTMLInputElement) {
+                contactId.value = contact.contact_id ? String(contact.contact_id) : '';
+            }
+            if (contactSearch instanceof HTMLInputElement) {
+                contactSearch.value = (contact.contact_label || '').trim();
+            }
+            if (projectFinanceAttach instanceof HTMLElement) {
+                const saved = String(contact.id || '').trim() !== '';
+                projectFinanceAttach.hidden = !saved || !canEditCrm;
+            }
+            resetContactFinancesPanel();
         }
         if (emailInput instanceof HTMLInputElement) {
             emailInput.value = contact.email || '';
@@ -1965,6 +2625,10 @@ export default function contactsBoard(board) {
         renderContactTasks(Array.isArray(contact.tasks) ? contact.tasks : [], cachedAssignableUsers);
 
         refreshContactPresentation();
+        if (canViewFinances) {
+            setFinanceOverviewTotalsFromContact(contact);
+            applyFinanceOverviewToDom();
+        }
         if (!preserveTab) {
             activateContactTab('overview');
         }
@@ -1979,13 +2643,27 @@ export default function contactsBoard(board) {
             const canDelete = !isDemo && id !== '' && !id.startsWith('demo-');
             contactDeleteBtn.hidden = !canDelete;
         }
+        if (isProjectBoard && !isDemo) {
+            const id = String(contact.id || '').trim();
+            const canManage = id !== '' && !isNew;
+            const archived = isProjectArchiveStage(contact.stage);
+            if (projectArchiveBtn instanceof HTMLButtonElement) {
+                projectArchiveBtn.hidden = !canManage || archived;
+            }
+            if (projectUnarchiveBtn instanceof HTMLButtonElement) {
+                projectUnarchiveBtn.hidden = !canManage || !archived;
+            }
+        } else {
+            projectArchiveBtn?.setAttribute('hidden', '');
+            projectUnarchiveBtn?.setAttribute('hidden', '');
+        }
         syncContactSavedOnlyTabs(!isNew);
         syncContactSaveLabel(isNew);
         setContactFormReadonly(isDemo && !isNew, { allowCustomFields: isDemo });
         if (isNew) {
             setContactFormReadonly(false);
             if (contactHeroName) {
-                contactHeroName.textContent = 'Nouveau contact';
+                contactHeroName.textContent = isProjectBoard ? 'Nouveau projet' : 'Nouveau contact';
             }
             if (contactHeroUpdated) {
                 contactHeroUpdated.textContent = '';
@@ -2065,7 +2743,7 @@ export default function contactsBoard(board) {
         }
 
         try {
-            await crmRequest('harmony_delete_contact', { contact_id: contactId });
+            await crmRequest(pipelineApi.delete, { [entityIdParam]: contactId });
             closeContactDeleteModal();
             closeContactDetailModal();
             removeContactFromBoard(contactId);
@@ -2122,14 +2800,15 @@ export default function contactsBoard(board) {
         resetContactFinancesPanel();
 
         try {
-            const data = await crmRequest('harmony_get_contact', { contact_id: 'new' });
+            const data = await crmRequest(pipelineApi.getDetail, { [entityIdParam]: 'new' });
             if (loadToken !== contactLoadToken || contactDetailModal.hidden) {
                 return;
             }
-            if (!data.contact) {
+            const draftEntity = pickBoardEntity(data);
+            if (!draftEntity) {
                 throw new Error('contact_missing');
             }
-            fillContactForm({ ...data.contact, ...prefill });
+            fillContactForm({ ...draftEntity, ...prefill });
             contactForm?.querySelector('#contact-detail-name')?.focus();
         } catch (error) {
             if (loadToken !== contactLoadToken) {
@@ -2172,14 +2851,15 @@ export default function contactsBoard(board) {
         resetContactFinancesPanel();
 
         try {
-            const data = await crmRequest('harmony_get_contact', { contact_id: id });
+            const data = await crmRequest(pipelineApi.getDetail, { [entityIdParam]: id });
             if (loadToken !== contactLoadToken || contactDetailModal.hidden) {
                 return;
             }
-            if (!data.contact) {
+            const loadedEntity = pickBoardEntity(data);
+            if (!loadedEntity) {
                 throw new Error('contact_missing');
             }
-            fillContactForm(data.contact);
+            fillContactForm(loadedEntity);
             contactForm?.querySelector('#contact-detail-name')?.focus();
         } catch (error) {
             if (loadToken !== contactLoadToken) {
@@ -2187,7 +2867,7 @@ export default function contactsBoard(board) {
             }
             const message = error instanceof Error && error.message !== 'request_failed'
                 ? error.message
-                : 'Impossible de charger ce contact.';
+                : (isProjectBoard ? 'Impossible de charger ce projet.' : 'Impossible de charger ce contact.');
             setContactFeedback(message);
             setContactFormReadonly(true);
         }
@@ -2308,12 +2988,21 @@ export default function contactsBoard(board) {
         badge.dataset.stage = slug;
         badge.textContent = '0';
 
-        actions.append(badge, createDeleteButton(slug));
+        if (!isProjectArchiveStage(slug)) {
+            actions.append(badge, createDeleteButton(slug));
+        } else {
+            actions.append(badge);
+        }
         header.append(titleWrap, actions);
+        if (isProjectArchiveStage(slug)) {
+            header.classList.add('contacts-board__column-header--archive');
+        }
         bindRenameInput(input);
 
         const section = document.createElement('section');
-        section.className = 'contacts-board__column';
+        section.className = isProjectArchiveStage(slug)
+            ? 'contacts-board__column contacts-board__column--archive'
+            : 'contacts-board__column';
         section.dataset.stage = slug;
         section.setAttribute('aria-labelledby', input.id);
 
@@ -2333,12 +3022,19 @@ export default function contactsBoard(board) {
         bindCardsList(list);
         observeColumnLazyList(list);
 
+        if (isProjectArchiveStage(slug) && !showArchivedProjects) {
+            header.hidden = true;
+            section.hidden = true;
+        }
+
         return { header, section };
     };
 
     const headTrack = board.querySelector('.contacts-board__track--headers');
     const bodyTrack = board.querySelector('.contacts-board__track--body');
-    const countEl = board.closest('.contacts-page')?.querySelector('.contacts-board__count');
+    const countEl = crmPageRoot.querySelector('.contacts-board__count');
+
+    let lastProjectStagesForSelect = {};
 
     let syncPipelineWidthsFrame = 0;
 
@@ -2359,12 +3055,28 @@ export default function contactsBoard(board) {
             return;
         }
 
+        const columnPairs = headers.map((header, index) => ({
+            header,
+            column: columns[index],
+        })).filter(({ header }) => {
+            if (isProjectBoard && isProjectArchiveStage(header.dataset.stage) && !showArchivedProjects) {
+                return false;
+            }
+            if (header.hidden) {
+                return false;
+            }
+            return true;
+        });
+
+        if (columnPairs.length === 0) {
+            return;
+        }
+
         headers.forEach((el) => el.style.removeProperty('width'));
         columns.forEach((el) => el.style.removeProperty('width'));
 
         const minColumnPx = 260;
-        const widths = headers.map((header, index) => {
-            const column = columns[index];
+        const widths = columnPairs.map(({ header, column }) => {
             const headerWidth = header.getBoundingClientRect().width;
             const columnWidth = column.getBoundingClientRect().width;
             return Math.ceil(Math.max(headerWidth, columnWidth, minColumnPx));
@@ -2420,6 +3132,57 @@ export default function contactsBoard(board) {
     }
 
     window.addEventListener('resize', scheduleSyncPipelineColumnWidths, { passive: true });
+
+    if (isProjectBoard) {
+        unmountProjectArchiveColumnRef = () => {
+            board.querySelectorAll(
+                `.contacts-board__column-header[data-stage="${CSS.escape(projectArchiveStage)}"],`
+                + `.contacts-board__column[data-stage="${CSS.escape(projectArchiveStage)}"]`,
+            ).forEach((el) => el.remove());
+            scheduleSyncPipelineColumnWidths();
+        };
+
+        mountProjectArchiveColumnRef = () => {
+            if (projectArchiveColumnIsMounted()) {
+                return;
+            }
+
+            const headerTpl = board.querySelector('[data-projects-archive-header-template]');
+            const bodyTpl = board.querySelector('[data-projects-archive-body-template]');
+            if (!(headerTpl instanceof HTMLTemplateElement) || !(bodyTpl instanceof HTMLTemplateElement)) {
+                return;
+            }
+
+            const headerClone = headerTpl.content.firstElementChild;
+            const sectionClone = bodyTpl.content.firstElementChild;
+            if (headerClone instanceof HTMLElement && headTrack instanceof HTMLElement) {
+                headTrack.append(headerClone.cloneNode(true));
+                const mountedHeader = headTrack.querySelector(
+                    `.contacts-board__column-header[data-stage="${CSS.escape(projectArchiveStage)}"]`,
+                );
+                const titleInput = mountedHeader?.querySelector('.contacts-board__column-title-input');
+                if (titleInput instanceof HTMLInputElement) {
+                    bindRenameInput(titleInput);
+                }
+            }
+
+            if (sectionClone instanceof HTMLElement && bodyTrack instanceof HTMLElement) {
+                bodyTrack.append(sectionClone.cloneNode(true));
+                const list = bodyTrack.querySelector(
+                    `.contacts-board__cards[data-stage="${CSS.escape(projectArchiveStage)}"]`,
+                );
+                if (list instanceof HTMLElement) {
+                    bindCardsList(list);
+                    updateColumnBadge(list);
+                    syncColumnLazySentinel(list);
+                    observeColumnLazyList(list);
+                    list.querySelectorAll('.contacts-board__card').forEach(bindCardDrag);
+                }
+            }
+
+            scheduleSyncPipelineColumnWidths();
+        };
+    }
     scheduleSyncPipelineColumnWidths();
 
     const escapeHtml = (text) => {
@@ -3420,6 +4183,10 @@ export default function contactsBoard(board) {
         const knownSlugs = new Set(stageSlugs);
 
         stageEntries.forEach(([slug, label]) => {
+            if (isProjectBoard && isProjectArchiveStage(slug) && !showArchivedProjects) {
+                return;
+            }
+
             let header = board.querySelector(
                 `.contacts-board__column-header[data-stage="${CSS.escape(slug)}"]`,
             );
@@ -3428,14 +4195,27 @@ export default function contactsBoard(board) {
             );
 
             if (!header || !column) {
-                const created = createColumnElements(slug, label);
-                if (!header) {
-                    headTrack?.append(created.header);
-                    header = created.header;
-                }
-                if (!column) {
-                    bodyTrack?.append(created.section);
-                    column = created.section;
+                if (isProjectBoard && isProjectArchiveStage(slug)) {
+                    mountProjectArchiveColumnRef();
+                    header = board.querySelector(
+                        `.contacts-board__column-header[data-stage="${CSS.escape(slug)}"]`,
+                    );
+                    column = board.querySelector(
+                        `.contacts-board__column[data-stage="${CSS.escape(slug)}"]`,
+                    );
+                    if (!header || !column) {
+                        return;
+                    }
+                } else {
+                    const created = createColumnElements(slug, label);
+                    if (!header) {
+                        headTrack?.append(created.header);
+                        header = created.header;
+                    }
+                    if (!column) {
+                        bodyTrack?.append(created.section);
+                        column = created.section;
+                    }
                 }
             }
 
@@ -3456,7 +4236,10 @@ export default function contactsBoard(board) {
             }
         });
 
-        reorderColumns(stageSlugs);
+        const reorderSlugs = isProjectBoard && !showArchivedProjects
+            ? stageSlugs.filter((slug) => !isProjectArchiveStage(slug))
+            : stageSlugs;
+        reorderColumns(reorderSlugs);
 
         if (state.lazy_sync) {
             const stageCounts = state.stage_counts && typeof state.stage_counts === 'object'
@@ -3489,12 +4272,21 @@ export default function contactsBoard(board) {
                 updateTotalCount(state.total);
             }
 
+            if (isProjectBoard) {
+                setArchiveColumnsVisible(showArchivedProjects);
+                if (typeof state.total_archived === 'number') {
+                    updateArchivedProjectsCountBadge(state.total_archived);
+                }
+            }
+
             ensureAllCardsDraggable();
             scheduleSyncPipelineColumnWidths();
             return;
         }
 
-        const contacts = Array.isArray(state.contacts) ? state.contacts : [];
+        const contacts = Array.isArray(state.contacts)
+            ? state.contacts
+            : (Array.isArray(state.projects) ? state.projects : []);
         const byStage = new Map();
         contacts.forEach((contact) => {
             if (!byStage.has(contact.stage)) {
@@ -3587,6 +4379,13 @@ export default function contactsBoard(board) {
             updateTotalCount(state.total);
         }
 
+        if (isProjectBoard) {
+            setArchiveColumnsVisible(showArchivedProjects);
+            if (typeof state.total_archived === 'number') {
+                updateArchivedProjectsCountBadge(state.total_archived);
+            }
+        }
+
         ensureAllCardsDraggable();
         scheduleSyncPipelineColumnWidths();
     };
@@ -3598,7 +4397,7 @@ export default function contactsBoard(board) {
 
         syncInFlight = true;
         try {
-            const data = await crmRequest('harmony_get_contacts_board', {
+            const data = await crmRequest(pipelineApi.getBoard, {
                 revision: String(boardRevision),
             });
 
@@ -3659,7 +4458,7 @@ export default function contactsBoard(board) {
 
         modalConfirm.disabled = true;
         try {
-            await crmRequest('harmony_delete_pipeline_stage', { stage: pendingDeleteStage });
+            await crmRequest(pipelineApi.deleteStage, { stage: pendingDeleteStage });
             removeColumnFromDom(pendingDeleteStage);
             closeDeleteModal();
         } catch (error) {
@@ -3670,7 +4469,7 @@ export default function contactsBoard(board) {
         }
     });
 
-    board.closest('.contacts-page')?.querySelector('[data-contact-create]')?.addEventListener('click', (event) => {
+    crmPageRoot.querySelector('[data-contact-create]')?.addEventListener('click', (event) => {
         if (!(event.target instanceof HTMLButtonElement)) {
             return;
         }
@@ -3930,6 +4729,64 @@ export default function contactsBoard(board) {
         el.addEventListener('click', closeCustomFieldDeleteModal);
     });
 
+    const setProjectArchivedState = async (archive) => {
+        if (!isProjectBoard || !(pipelineApi.archive)) {
+            return;
+        }
+        const contactId = contactHiddenId instanceof HTMLInputElement ? contactHiddenId.value.trim() : '';
+        if (contactId === '') {
+            return;
+        }
+
+        const activeBtn = archive ? projectArchiveBtn : projectUnarchiveBtn;
+        if (activeBtn instanceof HTMLButtonElement) {
+            activeBtn.disabled = true;
+        }
+        setContactFeedback();
+
+        try {
+            const data = await crmRequest(pipelineApi.archive, {
+                project_id: contactId,
+                archive: archive ? '1' : '0',
+            });
+            const entity = pickBoardEntity(data);
+            if (!entity) {
+                throw new Error('request_failed');
+            }
+            fillContactForm(entity, { preserveTab: true });
+            reconcileProjectCardAfterArchiveChange(entity);
+            if (typeof data.total_archived === 'number') {
+                updateArchivedProjectsCountBadge(data.total_archived);
+            }
+            if (typeof data.total === 'number') {
+                updateTotalCount(data.total);
+            }
+            const successMessage = typeof data.message === 'string' && data.message !== ''
+                ? data.message
+                : (archive ? 'Projet archivé.' : 'Projet restauré.');
+            setContactFeedback(successMessage, 'success');
+        } catch (error) {
+            const message = error instanceof Error && error.message
+                ? error.message
+                : 'Action impossible.';
+            setContactFeedback(message);
+        } finally {
+            if (activeBtn instanceof HTMLButtonElement) {
+                activeBtn.disabled = false;
+            }
+        }
+    };
+
+    projectArchiveBtn?.addEventListener('click', (event) => {
+        event.preventDefault();
+        setProjectArchivedState(true);
+    });
+
+    projectUnarchiveBtn?.addEventListener('click', (event) => {
+        event.preventDefault();
+        setProjectArchivedState(false);
+    });
+
     contactDeleteBtn?.addEventListener('click', () => {
         openContactDeleteModal();
     });
@@ -3998,7 +4855,7 @@ export default function contactsBoard(board) {
         const name = nameInput instanceof HTMLInputElement ? nameInput.value.trim() : '';
 
         if (name === '') {
-            setContactFeedback('Le nom est obligatoire.');
+            setContactFeedback(isProjectBoard ? 'Le nom du projet est obligatoire.' : 'Le nom est obligatoire.');
             nameInput?.focus();
             activateContactTab('identity');
             return;
@@ -4008,27 +4865,40 @@ export default function contactsBoard(board) {
         contactSaveBtn.disabled = true;
 
         const payload = {
-            contact_id: contactId,
+            [entityIdParam]: contactId,
             name,
-            company: companyInput instanceof HTMLInputElement ? companyInput.value.trim() : '',
+            company: isProjectBoard
+                ? projectClientDisplayFromForm()
+                : (companyInput instanceof HTMLInputElement ? companyInput.value.trim() : ''),
             email: emailInput instanceof HTMLInputElement ? emailInput.value.trim() : '',
             phone: phoneInput instanceof HTMLInputElement ? phoneInput.value.trim() : '',
             notes: notesInput instanceof HTMLTextAreaElement ? notesInput.value : '',
             stage: contactStageSelect instanceof HTMLSelectElement ? contactStageSelect.value : '',
         };
 
-        contactProfileFieldNames.forEach((fieldName) => {
-            const field = contactForm.querySelector(`[name="${fieldName}"]`);
-            payload[fieldName] = field instanceof HTMLInputElement
-                || field instanceof HTMLTextAreaElement
-                || field instanceof HTMLSelectElement
-                ? field.value
-                : '';
-        });
+        if (!isProjectBoard) {
+            contactProfileFieldNames.forEach((fieldName) => {
+                const field = contactForm.querySelector(`[name="${fieldName}"]`);
+                payload[fieldName] = field instanceof HTMLInputElement
+                    || field instanceof HTMLTextAreaElement
+                    || field instanceof HTMLSelectElement
+                    ? field.value
+                    : '';
+            });
 
-        payload.tasks = JSON.stringify(collectContactTasks());
+            payload.tasks = JSON.stringify(collectContactTasks());
+        } else {
+            const priorityField = contactForm.querySelector('[name="priority"]');
+            payload.priority = priorityField instanceof HTMLSelectElement ? priorityField.value : 'medium';
+            const dealField = contactForm.querySelector('[name="deal_value"]');
+            payload.deal_value = dealField instanceof HTMLInputElement ? dealField.value.trim() : '';
+            const projectContactId = contactForm.querySelector('[data-project-field-contact-id]');
+            const projectOrgId = contactForm.querySelector('[data-project-field-organization-id]');
+            payload.contact_id = projectContactId instanceof HTMLInputElement ? projectContactId.value.trim() : '';
+            payload.organization_id = projectOrgId instanceof HTMLInputElement ? projectOrgId.value.trim() : '';
+        }
 
-        if (customFieldDefs.length > 0) {
+        if (!isProjectBoard && customFieldDefs.length > 0) {
             const allCustomFields = collectCustomFields();
             const customFieldsPayload = {};
             customFieldDefs.forEach((def) => {
@@ -4047,18 +4917,21 @@ export default function contactsBoard(board) {
         const activeTab = getActiveContactTab();
 
         const isCreate = contactId === '';
-        const ajaxAction = isCreate ? 'harmony_create_contact' : 'harmony_update_contact';
+        const ajaxAction = isCreate ? pipelineApi.create : pipelineApi.update;
 
         try {
             const data = await crmRequest(ajaxAction, payload);
 
-            if (data.contact) {
-                fillContactForm(data.contact, { preserveTab: true });
+            const savedEntity = pickBoardEntity(data);
+            if (savedEntity) {
+                fillContactForm(savedEntity, { preserveTab: true });
                 activateContactTab(activeTab);
-                applyContactToBoard(data.contact);
+                applyContactToBoard(savedEntity);
                 const successMessage = typeof data.message === 'string' && data.message !== ''
                     ? data.message
-                    : (isCreate ? 'Contact créé.' : 'Contact enregistré.');
+                    : (isCreate
+                        ? (isProjectBoard ? 'Projet créé.' : 'Contact créé.')
+                        : (isProjectBoard ? 'Projet enregistré.' : 'Contact enregistré.'));
                 setContactFeedback(successMessage, 'success');
             }
         } catch (error) {
@@ -4102,7 +4975,7 @@ export default function contactsBoard(board) {
         }
     });
 
-    const addColumnToggle = board.closest('.contacts-page')?.querySelector('.contacts-board__add-column-toggle')
+    const addColumnToggle = crmPageRoot.querySelector('.contacts-board__add-column-toggle')
         || document.querySelector('.contacts-board__add-column-toggle');
 
     const focusColumnTitle = (stage) => {
@@ -4128,7 +5001,7 @@ export default function contactsBoard(board) {
         addColumnToggle.disabled = true;
 
         try {
-            const data = await crmRequest('harmony_add_pipeline_stage', { label: defaultLabel });
+            const data = await crmRequest(pipelineApi.addStage, { label: defaultLabel });
             const slug = data.stage;
             const label = data.label || defaultLabel;
             const { header, section } = createColumnElements(slug, label);
@@ -4152,13 +5025,64 @@ export default function contactsBoard(board) {
         }
     });
 
-    renderCustomFieldMounts();
+    if (!isProjectBoard) {
+        renderCustomFieldMounts();
+    }
+
+    contactFinancesLists?.addEventListener('click', async (event) => {
+        if (!isProjectBoard || !(event.target instanceof Element)) {
+            return;
+        }
+        const unlinkBtn = event.target.closest('[data-project-finance-unlink]');
+        if (!(unlinkBtn instanceof HTMLButtonElement)) {
+            return;
+        }
+        const row = unlinkBtn.closest('[data-finance-doc-id]');
+        const documentId = row instanceof HTMLElement ? row.dataset.financeDocId : '';
+        const projectId = contactHiddenId instanceof HTMLInputElement ? contactHiddenId.value.trim() : '';
+        if (documentId === '' || projectId === '') {
+            return;
+        }
+        unlinkBtn.disabled = true;
+        try {
+            await crmRequest('harmony_finances_unlink_document_from_project', {
+                project_id: projectId,
+                document_id: documentId,
+            });
+            contactFinancesLoadedForId = '';
+            await loadContactFinances(projectId);
+        } catch {
+            unlinkBtn.disabled = false;
+        }
+    });
+
+    if (isProjectBoard) {
+        bindProjectFinanceLinkPicker(projectFinanceLinkSearch);
+        const orgSearch = contactForm?.querySelector('[data-project-field-organization-search]');
+        const orgIdField = contactForm?.querySelector('[data-project-field-organization-id]');
+        const contactSearch = contactForm?.querySelector('[data-project-field-contact-search]');
+        const contactIdField = contactForm?.querySelector('[data-project-field-contact-id]');
+        bindProjectOrganizationPicker(orgSearch, orgIdField);
+        bindProjectContactPicker(contactSearch, contactIdField);
+        unmountProjectArchiveColumnRef();
+        setArchiveColumnsVisible(false);
+        showArchivedCheckbox?.addEventListener('change', () => {
+            if (!(showArchivedCheckbox instanceof HTMLInputElement)) {
+                return;
+            }
+            setArchiveColumnsVisible(showArchivedCheckbox.checked);
+            if (contactStageSelect instanceof HTMLSelectElement) {
+                populateStageSelect(lastProjectStagesForSelect, contactStageSelect.value);
+            }
+        });
+    }
 
     initColumnLazyLoad();
 
-    const deepLinkContactId = new URLSearchParams(window.location.search).get('harmony_contact');
-    if (deepLinkContactId) {
-        openContactDetailModal(deepLinkContactId);
+    const deepLinkParam = isProjectBoard ? 'harmony_project' : 'harmony_contact';
+    const deepLinkEntityId = new URLSearchParams(window.location.search).get(deepLinkParam);
+    if (deepLinkEntityId) {
+        openContactDetailModal(deepLinkEntityId);
     }
 
     startBoardSync();

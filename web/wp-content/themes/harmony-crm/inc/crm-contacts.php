@@ -1402,7 +1402,13 @@ function harmony_crm_format_contact_detail(array $contact): array
     ]);
     $formatted['address_display'] = implode(', ', $addressParts);
 
-    return harmony_crm_append_custom_fields_to_contact_detail($formatted, $contact);
+    $formatted = harmony_crm_append_custom_fields_to_contact_detail($formatted, $contact);
+
+    if (function_exists('harmony_crm_finance_append_invoice_totals_to_entity')) {
+        $formatted = harmony_crm_finance_append_invoice_totals_to_entity($formatted, 'contact');
+    }
+
+    return $formatted;
 }
 
 /**

@@ -26,6 +26,11 @@ function harmony_crm_get_app_nav_items(): array
             'icon'  => 'contacts',
         ],
         [
+            'slug'  => 'projets',
+            'label' => __('Projets', 'default'),
+            'icon'  => 'projects',
+        ],
+        [
             'slug'  => 'taches',
             'label' => __('Tâches', 'default'),
             'icon'  => 'tasks',
@@ -73,6 +78,10 @@ function harmony_crm_get_app_nav_url(string $slug): string
         return harmony_crm_get_tasks_page_url();
     }
 
+    if ($slug === 'projets') {
+        return harmony_crm_get_projects_page_url();
+    }
+
     if ($slug === 'tresorerie') {
         return harmony_crm_get_finances_page_url();
     }
@@ -96,6 +105,10 @@ function harmony_crm_is_app_nav_active(string $slug): bool
 
     if ($slug === 'contacts') {
         return is_page_template('page-templates/template-contacts.php') || is_page('contacts');
+    }
+
+    if ($slug === 'projets') {
+        return is_page_template(HARMONY_CRM_TEMPLATE_PROJECTS) || is_page('projets');
     }
 
     if ($slug === 'organisations') {
