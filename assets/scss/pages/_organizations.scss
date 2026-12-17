@@ -192,10 +192,15 @@
 }
 
 .organizations-board__cell--location {
+    width: 9.5rem;
+    max-width: 9.5rem;
     font-size: 1.35rem;
 
     .organizations-board__badge {
+        display: inline-flex;
+        max-width: 100%;
         margin-top: 0;
+        white-space: nowrap;
     }
 }
 
@@ -208,13 +213,50 @@
     }
 }
 
+.organizations-board__col-contacts {
+    width: 6.5rem;
+    min-width: 6.5rem;
+    max-width: 6.5rem;
+    padding-left: 0.85rem;
+    padding-right: 0.85rem;
+    text-align: center;
+    vertical-align: middle;
+}
+
+.organizations-board__table th.organizations-board__col-contacts {
+    text-align: center;
+}
+
 .organizations-board__cell--stats {
     white-space: nowrap;
 }
 
-.organizations-board__contacts-count {
+.organizations-board__contacts-stat {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 2rem;
+    min-height: 2rem;
+    padding: 0.15rem 0.5rem;
+    border-radius: 999px;
+    font-size: 1.15rem;
     font-weight: 600;
+    line-height: 1;
     font-variant-numeric: tabular-nums;
+    color: var(--color-text-primary);
+    background: var(--color-surface-muted);
+    border: 1px solid var(--color-border);
+}
+
+.organizations-board__contacts-stat--empty {
+    font-weight: 500;
+    color: var(--color-text-secondary);
+    background: transparent;
+    border-color: transparent;
+}
+
+.organizations-board__contacts-count {
+    display: block;
 }
 
 .organizations-board__badge {

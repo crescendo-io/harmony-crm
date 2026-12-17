@@ -76,7 +76,7 @@ $first_contact_stage = harmony_crm_get_first_pipeline_stage_slug();
                     <th scope="col"><?php esc_html_e('Organisation', 'default'); ?></th>
                     <th scope="col"><?php esc_html_e('Coordonnées', 'default'); ?></th>
                     <th scope="col"><?php esc_html_e('Échanges', 'default'); ?></th>
-                    <th scope="col"><?php esc_html_e('Contacts', 'default'); ?></th>
+                    <th scope="col" class="organizations-board__col-contacts"><?php esc_html_e('Contacts', 'default'); ?></th>
                     <th scope="col"><?php esc_html_e('Mis à jour', 'default'); ?></th>
                 </tr>
             </thead>

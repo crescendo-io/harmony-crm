@@ -223,8 +223,20 @@ function harmony_crm_render_organization_table_row(array $organization): void
                 <span class="organizations-board__meta-muted">—</span>
             <?php endif; ?>
         </td>
-        <td class="organizations-board__cell organizations-board__cell--stats">
-            <span class="organizations-board__contacts-count"><?php echo esc_html((string) $contacts_count); ?></span>
+        <td class="organizations-board__cell organizations-board__cell--stats organizations-board__col-contacts">
+            <?php
+            $contacts_stat_modifier = $contacts_count > 0 ? '' : ' organizations-board__contacts-stat--empty';
+            $contacts_stat_label = $contacts_count === 1
+                ? __('1 contact lié', 'default')
+                : sprintf(
+                    /* translators: %d: number of linked contacts */
+                    __('%d contacts liés', 'default'),
+                    $contacts_count
+                );
+            ?>
+            <span class="organizations-board__contacts-stat<?php echo esc_attr($contacts_stat_modifier); ?>" aria-label="<?php echo esc_attr($contacts_stat_label); ?>">
+                <span class="organizations-board__contacts-count" aria-hidden="true"><?php echo $contacts_count > 0 ? esc_html((string) $contacts_count) : '—'; ?></span>
+            </span>
         </td>
         <td class="organizations-board__cell organizations-board__cell--date"><?php echo esc_html((string) ($organization['date_display'] ?? '')); ?></td>
     </tr>

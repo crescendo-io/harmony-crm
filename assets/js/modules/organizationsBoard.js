@@ -250,6 +250,17 @@ export default function organizationsBoard(board) {
         return '<span class="organizations-board__badge organizations-board__badge--exchange">Échanges</span>';
     };
 
+    const renderContactsCountCell = (rawCount) => {
+        const count = Math.max(0, Number(rawCount) || 0);
+        const emptyClass = count > 0 ? '' : ' organizations-board__contacts-stat--empty';
+        const label = count === 1 ? '1 contact lié' : `${count} contacts liés`;
+        const display = count > 0 ? escapeHtml(String(count)) : '—';
+
+        return `<span class="organizations-board__contacts-stat${emptyClass}" aria-label="${escapeHtml(label)}">
+            <span class="organizations-board__contacts-count" aria-hidden="true">${display}</span>
+        </span>`;
+    };
+
     const renderRow = (org) => {
         const id = String(org.id ?? '');
         const domain = typeof org.domain === 'string' ? org.domain.trim() : '';
@@ -273,8 +284,8 @@ export default function organizationsBoard(board) {
                 <td class="organizations-board__cell organizations-board__cell--location">
                     ${renderExchangeCell(org)}
                 </td>
-                <td class="organizations-board__cell organizations-board__cell--stats">
-                    <span class="organizations-board__contacts-count">${escapeHtml(String(org.contacts_count ?? 0))}</span>
+                <td class="organizations-board__cell organizations-board__cell--stats organizations-board__col-contacts">
+                    ${renderContactsCountCell(org.contacts_count)}
                 </td>
                 <td class="organizations-board__cell organizations-board__cell--date">${escapeHtml(org.date_display ?? '')}</td>
             </tr>
