@@ -557,6 +557,23 @@ export default function contactsBoard(board) {
 
     const boardLazySyncEnabled = () => board.dataset.lazySync === '1';
 
+    const boardSearchInput = crmPageRoot.querySelector('[data-board-search]');
+
+    const getBoardSearchQuery = () => (
+        boardSearchInput instanceof HTMLInputElement ? boardSearchInput.value.trim() : ''
+    );
+
+    const boardSearchRequestParams = () => {
+        const search = getBoardSearchQuery();
+        return search !== '' ? { search } : {};
+    };
+
+    const isBoardSearchFilterActive = () => board.dataset.searchFilterActive === '1';
+
+    const setBoardSearchFilterActive = (active) => {
+        board.dataset.searchFilterActive = active ? '1' : '0';
+    };
+
     const getColumnLazySentinel = (list) => (
         list instanceof HTMLElement
             ? list.querySelector('[data-column-lazy-sentinel]')
@@ -693,6 +710,7 @@ export default function contactsBoard(board) {
                 stage,
                 offset: String(offset),
                 limit: String(boardColumnPageSize()),
+                ...boardSearchRequestParams(),
             });
 
             const chunk = pickBoardEntityList(data);
@@ -732,6 +750,7 @@ export default function contactsBoard(board) {
                 stage,
                 offset: '0',
                 limit: String(boardColumnPageSize()),
+                ...boardSearchRequestParams(),
             });
 
             const chunk = pickBoardEntityList(data);
@@ -757,6 +776,16 @@ export default function contactsBoard(board) {
         } finally {
             list.dataset.lazyLoading = '0';
         }
+    };
+
+    const reloadAllBoardColumns = async () => {
+        const stages = [
+            ...board.querySelectorAll('.contacts-board__cards[data-stage]'),
+        ]
+            .map((list) => (list instanceof HTMLElement ? list.dataset.stage : ''))
+            .filter((stage) => Boolean(stage));
+
+        await Promise.all(stages.map((stage) => reloadColumnFirstPage(stage)));
     };
 
     const columnLazyObservers = new WeakMap();
@@ -4479,7 +4508,10 @@ export default function contactsBoard(board) {
                 list.dataset.lazyTotal = String(total);
                 updateColumnBadge(list);
 
-                if (previousTotal !== total) {
+                if (
+                    previousTotal !== total
+                    || board.dataset.searchFilterPendingClear === '1'
+                ) {
                     reloadColumnFirstPage(slug);
                 }
             });
@@ -4494,6 +4526,8 @@ export default function contactsBoard(board) {
                     updateArchivedProjectsCountBadge(state.total_archived);
                 }
             }
+
+            board.dataset.searchFilterPendingClear = '0';
 
             ensureAllCardsDraggable();
             scheduleSyncPipelineColumnWidths();
@@ -4613,8 +4647,12 @@ export default function contactsBoard(board) {
 
         syncInFlight = true;
         try {
+            const query = getBoardSearchQuery();
+            const needsForcedBoardPayload = query !== '' || isBoardSearchFilterActive();
+
             const data = await crmRequest(pipelineApi.getBoard, {
-                revision: String(boardRevision),
+                revision: needsForcedBoardPayload ? '-1' : String(boardRevision),
+                ...boardSearchRequestParams(),
             });
 
             if (data.unchanged) {
@@ -4625,12 +4663,66 @@ export default function contactsBoard(board) {
             if (data.revision !== undefined) {
                 adoptRevision(data.revision);
             }
+
+            setBoardSearchFilterActive(query !== '');
         } catch (error) {
             // prochain cycle
         } finally {
             syncInFlight = false;
         }
     };
+
+    const applyBoardSearchRefresh = async () => {
+        const query = getBoardSearchQuery();
+        const wasFiltered = isBoardSearchFilterActive();
+
+        if (query === '' && wasFiltered) {
+            board.dataset.searchFilterPendingClear = '1';
+        }
+
+        const data = await crmRequest(pipelineApi.getBoard, {
+            revision: '-1',
+            ...boardSearchRequestParams(),
+        });
+
+        if (data.unchanged) {
+            board.dataset.searchFilterPendingClear = '0';
+            return;
+        }
+
+        applyRemoteBoardState(data);
+        if (data.revision !== undefined) {
+            adoptRevision(data.revision);
+        }
+
+        setBoardSearchFilterActive(query !== '');
+
+        if (query === '' && wasFiltered && data.lazy_sync) {
+            await reloadAllBoardColumns();
+        }
+
+        board.dataset.searchFilterPendingClear = '0';
+    };
+
+    const refreshBoardForSearch = async () => {
+        if (isRemoteSyncPaused()) {
+            return;
+        }
+
+        try {
+            await applyBoardSearchRefresh();
+        } catch {
+            board.dataset.searchFilterPendingClear = '0';
+        }
+    };
+
+    let boardSearchTimer = null;
+    boardSearchInput?.addEventListener('input', () => {
+        window.clearTimeout(boardSearchTimer);
+        boardSearchTimer = window.setTimeout(() => {
+            refreshBoardForSearch();
+        }, 300);
+    });
 
     const SYNC_INTERVAL_MS = 2000;
     let syncTimer = null;

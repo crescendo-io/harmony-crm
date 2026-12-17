@@ -391,12 +391,13 @@ function harmony_crm_save_demo_contact_tasks(string $contact_id, array $tasks): 
  *     total: int
  * }
  */
-function harmony_crm_get_contacts_board_payload(): array
+function harmony_crm_get_contacts_board_payload(string $search = ''): array
 {
+    $search = harmony_crm_sanitize_board_search_query($search);
     $stages = harmony_crm_get_contact_pipeline_stages();
-    $stage_counts = harmony_crm_get_stage_contact_counts();
+    $stage_counts = harmony_crm_get_stage_contact_counts($search);
     $total = array_sum($stage_counts);
-    $lazy_sync = $total >= HARMONY_CRM_BOARD_LAZY_SYNC_THRESHOLD;
+    $lazy_sync = $search === '' && $total >= HARMONY_CRM_BOARD_LAZY_SYNC_THRESHOLD;
 
     $payload = [
         'revision'     => harmony_crm_get_board_revision(),
@@ -404,12 +405,13 @@ function harmony_crm_get_contacts_board_payload(): array
         'total'        => $total,
         'stage_counts' => $stage_counts,
         'lazy_sync'    => $lazy_sync,
+        'search'       => $search,
         'contacts'     => [],
     ];
 
     if (!$lazy_sync) {
         foreach ($stages as $stage_slug => $_label) {
-            foreach (harmony_crm_query_contacts_for_stage($stage_slug, 0, 5000) as $contact) {
+            foreach (harmony_crm_query_contacts_for_stage($stage_slug, 0, 5000, $search) as $contact) {
                 $contact_id = (string) ($contact['id'] ?? '');
                 if ($contact_id !== '' && !harmony_crm_contact_visible_for_data_scope($contact_id)) {
                     continue;
@@ -630,8 +632,9 @@ function harmony_crm_get_contacts_by_stage(): array
  *
  * @return array<string, int>
  */
-function harmony_crm_get_stage_contact_counts(): array
+function harmony_crm_get_stage_contact_counts(string $search = ''): array
 {
+    $search = harmony_crm_sanitize_board_search_query($search);
     $stages = harmony_crm_get_contact_pipeline_stages();
     $counts = [];
     foreach (array_keys($stages) as $stage) {
@@ -642,6 +645,9 @@ function harmony_crm_get_stage_contact_counts(): array
         foreach (harmony_crm_get_demo_contacts() as $contact) {
             $contact_id = (string) ($contact['id'] ?? '');
             if ($contact_id === '' || !harmony_crm_contact_visible_for_data_scope($contact_id)) {
+                continue;
+            }
+            if ($search !== '' && !harmony_crm_contact_matches_board_search($contact, $search)) {
                 continue;
             }
             $stage = (string) ($contact['stage'] ?? harmony_crm_get_first_pipeline_stage_slug());
@@ -671,6 +677,16 @@ function harmony_crm_get_stage_contact_counts(): array
         if (!harmony_crm_contact_visible_for_data_scope((string) $post_id)) {
             continue;
         }
+        if ($search !== '') {
+            $post = get_post($post_id);
+            if (!$post instanceof WP_Post) {
+                continue;
+            }
+            $mapped = harmony_crm_map_post_to_contact($post);
+            if (!harmony_crm_contact_matches_board_search($mapped, $search)) {
+                continue;
+            }
+        }
         $stage = (string) get_post_meta($post_id, '_harmony_stage', true);
         if (!isset($counts[$stage])) {
             $stage = harmony_crm_get_first_pipeline_stage_slug();
@@ -684,9 +700,73 @@ function harmony_crm_get_stage_contact_counts(): array
 }
 
 /**
+ * Tous les contacts d’une colonne (visibilité incluse), sans pagination.
+ *
  * @return array<int, array<string, mixed>>
  */
-function harmony_crm_query_contacts_for_stage(string $stage, int $offset = 0, int $limit = HARMONY_CRM_BOARD_COLUMN_PAGE_SIZE): array
+function harmony_crm_collect_contacts_for_stage(string $stage): array
+{
+    $stage = sanitize_key($stage);
+    $stages = harmony_crm_get_contact_pipeline_stages();
+    if ($stage === '' || !isset($stages[$stage])) {
+        return [];
+    }
+
+    if (harmony_crm_board_uses_demo_contacts()) {
+        $filtered = [];
+        foreach (harmony_crm_get_demo_contacts() as $contact) {
+            if (($contact['stage'] ?? '') !== $stage) {
+                continue;
+            }
+            $contact_id = (string) ($contact['id'] ?? '');
+            if ($contact_id === '' || !harmony_crm_contact_visible_for_data_scope($contact_id)) {
+                continue;
+            }
+            $filtered[] = $contact;
+        }
+
+        return $filtered;
+    }
+
+    $posts = get_posts([
+        'post_type'              => HARMONY_CRM_CONTACT_POST_TYPE,
+        'post_status'            => 'publish',
+        'posts_per_page'         => -1,
+        'orderby'                => 'modified',
+        'order'                  => 'DESC',
+        'meta_query'             => [
+            [
+                'key'   => '_harmony_stage',
+                'value' => $stage,
+            ],
+        ],
+        'update_post_meta_cache' => true,
+        'update_post_term_cache' => false,
+    ]);
+
+    $contacts = [];
+    foreach ($posts as $post) {
+        if (!$post instanceof WP_Post) {
+            continue;
+        }
+        if (!harmony_crm_contact_visible_for_data_scope((string) $post->ID)) {
+            continue;
+        }
+        $contacts[] = harmony_crm_map_post_to_contact($post, $stage);
+    }
+
+    return $contacts;
+}
+
+/**
+ * @return array<int, array<string, mixed>>
+ */
+function harmony_crm_query_contacts_for_stage(
+    string $stage,
+    int $offset = 0,
+    int $limit = HARMONY_CRM_BOARD_COLUMN_PAGE_SIZE,
+    string $search = ''
+): array
 {
     $stage = sanitize_key($stage);
     $stages = harmony_crm_get_contact_pipeline_stages();
@@ -696,6 +776,16 @@ function harmony_crm_query_contacts_for_stage(string $stage, int $offset = 0, in
 
     $offset = max(0, $offset);
     $limit = max(1, min(80, $limit));
+    $search = harmony_crm_sanitize_board_search_query($search);
+
+    if ($search !== '') {
+        $filtered = array_values(array_filter(
+            harmony_crm_collect_contacts_for_stage($stage),
+            static fn (array $contact): bool => harmony_crm_contact_matches_board_search($contact, $search)
+        ));
+
+        return array_slice($filtered, $offset, $limit);
+    }
 
     $scope_filtered = harmony_crm_get_current_user_data_scope() !== 'all';
 
@@ -2156,15 +2246,16 @@ function harmony_crm_ajax_get_contacts_board(): void
 {
     harmony_crm_assert_pipeline_ajax_request('contacts');
 
+    $search = harmony_crm_board_search_from_request();
     $client_revision = isset($_POST['revision']) ? (int) $_POST['revision'] : -1;
     $current_revision = harmony_crm_get_board_revision();
 
-    if ($client_revision === $current_revision) {
+    if ($search === '' && $client_revision === $current_revision) {
         harmony_crm_send_contacts_board_success(['unchanged' => true]);
         return;
     }
 
-    $payload = harmony_crm_get_contacts_board_payload();
+    $payload = harmony_crm_get_contacts_board_payload($search);
     $payload['unchanged'] = false;
     wp_send_json_success($payload);
 }
@@ -2187,7 +2278,8 @@ function harmony_crm_ajax_get_contacts_column_chunk(): void
     }
 
     $limit = max(1, min(80, $limit));
-    $rows = harmony_crm_query_contacts_for_stage($stage, $offset, $limit);
+    $search = harmony_crm_board_search_from_request();
+    $rows = harmony_crm_query_contacts_for_stage($stage, $offset, $limit, $search);
     $contacts = [];
     foreach ($rows as $row) {
         $contact_id = (string) ($row['id'] ?? '');
@@ -2197,7 +2289,7 @@ function harmony_crm_ajax_get_contacts_column_chunk(): void
         $contacts[] = harmony_crm_format_contact_for_board($row);
     }
 
-    $stage_counts = harmony_crm_get_stage_contact_counts();
+    $stage_counts = harmony_crm_get_stage_contact_counts($search);
     $stage_total = (int) ($stage_counts[$stage] ?? 0);
     $next_offset = $offset + count($contacts);
 

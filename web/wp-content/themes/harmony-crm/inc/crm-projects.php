@@ -67,8 +67,9 @@ function harmony_crm_get_project_stage_after_unarchive(): string
 /**
  * @return array<string, int>
  */
-function harmony_crm_get_stage_project_counts(): array
+function harmony_crm_get_stage_project_counts(string $search = ''): array
 {
+    $search = harmony_crm_sanitize_board_search_query($search);
     $stages = harmony_crm_get_project_pipeline_stages();
     $counts = [];
     foreach (array_keys($stages) as $stage) {
@@ -90,6 +91,16 @@ function harmony_crm_get_stage_project_counts(): array
         if (!harmony_crm_project_visible_for_data_scope((string) $post_id)) {
             continue;
         }
+        if ($search !== '') {
+            $post = get_post($post_id);
+            if (!$post instanceof WP_Post) {
+                continue;
+            }
+            $mapped = harmony_crm_map_post_to_project($post);
+            if (!harmony_crm_project_matches_board_search($mapped, $search)) {
+                continue;
+            }
+        }
         $stage = (string) get_post_meta($post_id, '_harmony_stage', true);
         if (!isset($counts[$stage])) {
             $stage = harmony_crm_get_first_project_pipeline_stage_slug();
@@ -102,9 +113,9 @@ function harmony_crm_get_stage_project_counts(): array
     return $counts;
 }
 
-function harmony_crm_count_active_projects(): int
+function harmony_crm_count_active_projects(string $search = ''): int
 {
-    $counts = harmony_crm_get_stage_project_counts();
+    $counts = harmony_crm_get_stage_project_counts($search);
     $archive = harmony_crm_get_project_archive_stage_slug();
 
     return array_sum($counts) - (int) ($counts[$archive] ?? 0);
@@ -422,7 +433,53 @@ function harmony_crm_render_board_project_card(array $project): void
 /**
  * @return array<int, array<string, mixed>>
  */
-function harmony_crm_query_projects_for_stage(string $stage, int $offset = 0, int $limit = HARMONY_CRM_BOARD_COLUMN_PAGE_SIZE): array
+function harmony_crm_collect_projects_for_stage(string $stage): array
+{
+    $stage = sanitize_key($stage);
+    $stages = harmony_crm_get_project_pipeline_stages();
+    if ($stage === '' || !isset($stages[$stage])) {
+        return [];
+    }
+
+    $posts = get_posts([
+        'post_type'              => HARMONY_CRM_PROJECT_POST_TYPE,
+        'post_status'            => 'publish',
+        'posts_per_page'         => -1,
+        'orderby'                => 'modified',
+        'order'                  => 'DESC',
+        'meta_query'             => [
+            [
+                'key'   => '_harmony_stage',
+                'value' => $stage,
+            ],
+        ],
+        'update_post_meta_cache' => true,
+        'update_post_term_cache' => false,
+    ]);
+
+    $projects = [];
+    foreach ($posts as $post) {
+        if (!$post instanceof WP_Post) {
+            continue;
+        }
+        if (!harmony_crm_project_visible_for_data_scope((string) $post->ID)) {
+            continue;
+        }
+        $projects[] = harmony_crm_map_post_to_project($post, $stage);
+    }
+
+    return $projects;
+}
+
+/**
+ * @return array<int, array<string, mixed>>
+ */
+function harmony_crm_query_projects_for_stage(
+    string $stage,
+    int $offset = 0,
+    int $limit = HARMONY_CRM_BOARD_COLUMN_PAGE_SIZE,
+    string $search = ''
+): array
 {
     $stage = sanitize_key($stage);
     $stages = harmony_crm_get_project_pipeline_stages();
@@ -432,6 +489,16 @@ function harmony_crm_query_projects_for_stage(string $stage, int $offset = 0, in
 
     $offset = max(0, $offset);
     $limit = max(1, min(80, $limit));
+    $search = harmony_crm_sanitize_board_search_query($search);
+
+    if ($search !== '') {
+        $filtered = array_values(array_filter(
+            harmony_crm_collect_projects_for_stage($stage),
+            static fn (array $project): bool => harmony_crm_project_matches_board_search($project, $search)
+        ));
+
+        return array_slice($filtered, $offset, $limit);
+    }
 
     $scope_filtered = harmony_crm_get_current_user_data_scope() !== 'all';
 
@@ -729,13 +796,14 @@ function harmony_crm_send_projects_board_success(array $data): void
 /**
  * @return array<string, mixed>
  */
-function harmony_crm_get_projects_board_payload(): array
+function harmony_crm_get_projects_board_payload(string $search = ''): array
 {
+    $search = harmony_crm_sanitize_board_search_query($search);
     $stages = harmony_crm_get_project_pipeline_stages();
-    $stage_counts = harmony_crm_get_stage_project_counts();
+    $stage_counts = harmony_crm_get_stage_project_counts($search);
     $total_all = array_sum($stage_counts);
-    $total_active = harmony_crm_count_active_projects();
-    $lazy = $total_all >= HARMONY_CRM_BOARD_LAZY_SYNC_THRESHOLD;
+    $total_active = harmony_crm_count_active_projects($search);
+    $lazy = $search === '' && $total_all >= HARMONY_CRM_BOARD_LAZY_SYNC_THRESHOLD;
 
     $payload = [
         'stages'         => $stages,
@@ -744,13 +812,14 @@ function harmony_crm_get_projects_board_payload(): array
         'total_archived' => (int) ($stage_counts[harmony_crm_get_project_archive_stage_slug()] ?? 0),
         'archive_stage'  => harmony_crm_get_project_archive_stage_slug(),
         'lazy_sync'    => $lazy,
+        'search'       => $search,
         'revision'     => harmony_crm_get_project_board_revision(),
         'projects'     => [],
     ];
 
     if (!$lazy) {
         foreach (array_keys($stages) as $stage_slug) {
-            foreach (harmony_crm_query_projects_for_stage($stage_slug, 0, 5000) as $project) {
+            foreach (harmony_crm_query_projects_for_stage($stage_slug, 0, 5000, $search) as $project) {
                 $project_id = (string) ($project['id'] ?? '');
                 if ($project_id !== '' && !harmony_crm_project_visible_for_data_scope($project_id)) {
                     continue;
@@ -868,14 +937,15 @@ function harmony_crm_ajax_get_projects_board(): void
 {
     harmony_crm_assert_project_pipeline_ajax_request();
 
+    $search = harmony_crm_board_search_from_request();
     $client_revision = isset($_POST['revision']) ? (int) $_POST['revision'] : -1;
-    if ($client_revision === harmony_crm_get_project_board_revision()) {
+    if ($search === '' && $client_revision === harmony_crm_get_project_board_revision()) {
         harmony_crm_send_projects_board_success(['unchanged' => true]);
 
         return;
     }
 
-    $payload = harmony_crm_get_projects_board_payload();
+    $payload = harmony_crm_get_projects_board_payload($search);
     $payload['unchanged'] = false;
     wp_send_json_success($payload);
 }
@@ -895,7 +965,8 @@ function harmony_crm_ajax_get_projects_column_chunk(): void
     }
 
     $limit = max(1, min(80, $limit));
-    $rows = harmony_crm_query_projects_for_stage($stage, $offset, $limit);
+    $search = harmony_crm_board_search_from_request();
+    $rows = harmony_crm_query_projects_for_stage($stage, $offset, $limit, $search);
     $projects = [];
     foreach ($rows as $row) {
         $project_id = (string) ($row['id'] ?? '');
@@ -905,7 +976,7 @@ function harmony_crm_ajax_get_projects_column_chunk(): void
         $projects[] = harmony_crm_format_project_for_board($row);
     }
 
-    $stage_counts = harmony_crm_get_stage_project_counts();
+    $stage_counts = harmony_crm_get_stage_project_counts($search);
     $stage_total = (int) ($stage_counts[$stage] ?? 0);
     $next_offset = $offset + count($projects);
 

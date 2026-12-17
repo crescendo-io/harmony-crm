@@ -34,17 +34,22 @@ $render_contact_custom_fields_group = static function (string $tab, string $modi
 ?>
 
 <header class="contacts-board__toolbar">
-    <div class="contacts-board__summary">
-        <p class="contacts-board__count">
-            <?php
-            printf(
-                /* translators: %d: number of contacts */
-                esc_html(_n('%d contact', '%d contacts', $total_contacts, 'default')),
-                (int) $total_contacts
-            );
-            ?>
-        </p>
-    </div>
+    <p class="contacts-board__count">
+        <?php
+        printf(
+            /* translators: %d: number of contacts */
+            esc_html(_n('%d contact', '%d contacts', $total_contacts, 'default')),
+            (int) $total_contacts
+        );
+        ?>
+    </p>
+    <?php
+    get_template_part(
+        'template-parts/crm/board-search-field',
+        null,
+        ['placeholder' => __('Rechercher un contact…', 'default')]
+    );
+    ?>
     <div class="contacts-board__toolbar-actions">
         <?php if ($can_manage_custom_fields) : ?>
             <button

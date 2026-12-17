@@ -129,6 +129,13 @@ $render_project_column_body = static function (
             );
             ?>
         </p>
+        <?php
+        get_template_part(
+            'template-parts/crm/board-search-field',
+            null,
+            ['placeholder' => __('Rechercher un projet…', 'default')]
+        );
+        ?>
         <label class="projects-archived-filter">
             <input
                 type="checkbox"

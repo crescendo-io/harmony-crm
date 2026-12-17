@@ -87,9 +87,84 @@ $pipeline-column-tints: (
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: 1.2rem;
+    gap: 1rem 1.25rem;
     margin-bottom: 1.6rem;
+}
+
+.contacts-board__toolbar-start {
+    display: flex;
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.85rem 1.25rem;
+    min-width: 0;
+}
+
+.contacts-board__search {
+    position: relative;
+    display: flex;
+    align-items: center;
+    flex: 1 1 14rem;
+    min-width: min(100%, 12rem);
+    max-width: 36rem;
+}
+
+.contacts-board__search-icon {
+    position: absolute;
+    left: 1.05rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--color-text-muted, #8b93a1);
+    pointer-events: none;
+}
+
+.contacts-board__search-input {
+    width: 100%;
+    margin: 0;
+    padding: 0.85rem 1.15rem 0.85rem 2.85rem;
+    border: 1px solid var(--color-border, #e2e6ee);
+    border-radius: 999px;
+    font-family: inherit;
+    font-size: 1.35rem;
+    line-height: 1.25;
+    color: var(--color-text-primary, #0f172a);
+    background: var(--color-surface, #fff);
+    transition:
+        border-color 0.15s ease,
+        box-shadow 0.15s ease;
+
+    &::placeholder {
+        color: var(--color-text-muted, #8b93a1);
+        opacity: 1;
+    }
+
+    &:hover {
+        border-color: color-mix(in srgb, var(--color-border, #e2e6ee) 70%, var(--color-text-muted, #8b93a1));
+    }
+
+    &:focus {
+        outline: none;
+        border-color: var(--color-text-secondary, #4b5563);
+        box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-black, #000) 8%, transparent);
+    }
+}
+
+.contacts-page .contacts-board__toolbar {
+    .contacts-board__count {
+        flex: 0 0 auto;
+        white-space: nowrap;
+    }
+
+    .contacts-board__search {
+        flex: 1 1 18rem;
+        max-width: 40rem;
+    }
+
+    .contacts-board__toolbar-actions {
+        flex: 0 0 auto;
+        margin-left: auto;
+    }
 }
 
 .contacts-board__demo-banner {
@@ -113,17 +188,34 @@ $pipeline-column-tints: (
 
 .projects-page {
     .contacts-board__toolbar--projects {
-        align-items: flex-start;
-        gap: 1.6rem;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem 1.25rem;
     }
 
     .contacts-board__toolbar-start {
         display: flex;
-        flex: 1 1 auto;
-        flex-direction: column;
-        align-items: flex-start;
-        gap: 1rem;
-        min-width: min(100%, 28rem);
+        flex: 1 1 28rem;
+        flex-flow: row wrap;
+        align-items: center;
+        gap: 0.85rem 1.25rem;
+        min-width: 0;
+    }
+
+    .contacts-board__count {
+        flex: 0 0 auto;
+        white-space: nowrap;
+    }
+
+    .contacts-board__search {
+        flex: 1 1 16rem;
+        max-width: 42rem;
+        min-width: min(100%, 14rem);
+    }
+
+    .contacts-board__toolbar-actions {
+        flex: 0 0 auto;
+        margin-left: auto;
     }
 
     .projects-archived-filter {
